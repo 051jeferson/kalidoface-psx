@@ -93,6 +93,8 @@
         spineLean: function (z) { return z; },
         // stock behaviour: the chest pitch keeps its flat value, breath adds 0
         breath: function () { return 0; },
+        // stock behaviour: no fake mode - an untracked avatar stays still
+        idle: function () {},
         armGain: function () { return 1; },
         smooth: function (t) { return t; },
         pose: function () {},

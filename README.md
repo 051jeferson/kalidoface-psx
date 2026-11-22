@@ -91,6 +91,32 @@ the upstream sample avatars and some gallery images still use remote URLs.
 
 ## What the PSX layer does
 
+### Fake mode (no camera)
+
+Settings → **Fake mode → Fake mode (no camera)**. For when there is no webcam,
+or the machine cannot afford tracking: nothing is tracked at all, the avatar
+animates itself and the microphone is the mouth.
+
+- **While silent** it moves between looking down at the laptop screen (with
+  bursts of typing), looking at the camera and short glances aside, with a
+  slow head drift, natural blinks (sometimes doubled, often on a glance) and
+  the odd brief smile.
+- **While you speak** it faces the camera, nods on syllable onsets, tilts now
+  and then, blinks more often, and lifts a forearm on a strong beat. A short
+  smile sometimes closes a sentence.
+- **Mouth**: the cell follows the voice. With sounds recorded in **Calibrate
+  mouths** the texture follows the closest recorded sound; without them each
+  syllable picks a vowel.
+- **Arms**: *On the laptop* (forearms forward and in, for a notebook plate in
+  front) or *Down at the sides*.
+
+Switching it on is the click that opens the microphone. The microphone is still
+session-only, so after a reload the card's **Enable microphone** button has to
+be pressed once. Turning the camera on hands the avatar back to real tracking
+without touching the toggle; turning it off returns to the fake. Calibration
+wizards refuse to run while fake mode is driving. `PSX.fake()` in the console
+shows the mode, voice level and chosen vowel.
+
 ### Optional microphone assist
 
 In Settings, choose **Microphone assist → Enable microphone**. Capture is off

@@ -34,6 +34,40 @@ r.psx.pose(incomplete, null, null);
 assert.equal(r.getPose(), null, 'an incomplete torso is rejected before bone math runs');
 assert.equal(r.cfg.armIK, true, 'a bad tracking packet must not disable the retarget');
 
+// Fake mode: no camera frames, so the generator owns the rig and writes where
+// the tracker would. The hips are pre-seeded on the bundle's own target so its
+// dt-scaled lerp cannot run away on a slow frame (it flung the avatar to
+// y=950000 in a hidden tab), and the wizards refuse generated data.
+{
+  const f = runtime({ fake: true });
+  const hips = { position: { y: 950000 } };
+  const user = {
+    detected: false,
+    model: { humanoid: { getBoneNode: n => (n === 'hips' ? hips : null),
+      restPose: { hips: { position: [0, 0.72, 0] } } } },
+    tracking: {
+      Face: { eye: { l: 1, r: 1 }, mouth: { x: 0, y: 0, shape: { A: 0, E: 0, I: 0, O: 0, U: 0 } },
+        head: { x: 0, y: 0, z: 0 }, brow: 0, pupil: { x: 0, y: 0 } },
+      Pose: { enable: false, Spine: { x: 0, y: 0, z: 0 }, RightUpperLeg: { z: 0.4 },
+        LeftUpperLeg: { z: 0 }, Hips: { position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 } } }
+    }
+  };
+  f.psx.idle(user, 'friend');
+  assert.equal(user.detected, false, 'only the user avatar is generated');
+  f.psx.idle(user, 'user');
+  assert.equal(user.detected, true, 'fake mode marks the avatar as tracked');
+  assert.equal(user.tracking.Pose.enable, true, 'the arm rig runs so the generated arms are written');
+  assert.ok(Math.abs(hips.position.y - 0.72) < 0.05, 'the hips start on their target, not where a runaway lerp left them');
+  assert.equal(user.tracking.Pose.RightUpperLeg.z, 0, 'stale leg tracking cannot switch the hips branch');
+  assert.ok(Number.isFinite(user.tracking.Face.head.x) && user.tracking.Face.eye.l === 1);
+  f.psx.calibrateMotion();
+  assert.equal(f.getRun(), null, 'a wizard never records the generator');
+  f.cfg.fake = false;
+  f.psx.idle(user, 'user');
+  assert.equal(user.detected, false, 'switching off releases the rig');
+  assert.equal(user.tracking.Pose.enable, false, 'and restores the pose flag it borrowed');
+}
+
 const html = fs.readFileSync(new URL('../docs/index.html', import.meta.url), 'utf8');
 const stubSource = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)]
   .map(m => m[1]).find(s => s.includes('window.PSX ='));
@@ -136,4 +170,4 @@ try {
   server.closeAllConnections();
   await new Promise(resolve => server.close(resolve));
 }
-console.log('System regressions passed: import preservation, wizard cancellation, settings isolation, tracking loss, offline cache, static HTTP server.');
+console.log('System regressions passed: import preservation, wizard cancellation, settings isolation, tracking loss, fake mode, offline cache, static HTTP server.');

@@ -323,6 +323,11 @@
     {
       "find": "Cn=us(0,{duration:2e3,easing:le})",
       "replace": "Cn=us(1,{duration:0,easing:le})"
+    },
+    {
+      "name": "idle",
+      "find": "if(!n)return;let i=E(Ie).freeCamera&&E(Ie).firstPerson&&l===\"user\";",
+      "replace": "if(!n)return;window.PSX.idle(t,l);let i=E(Ie).freeCamera&&E(Ie).firstPerson&&l===\"user\";"
     }
   ],
   "vendorPatches": [
