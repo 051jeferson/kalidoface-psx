@@ -6012,11 +6012,37 @@
       head: v3(0, 0, 0), vel: v3(0, 0, 0), nod: 0, nodV: 0, roll: 0, rollV: 0,
       eye: 1, blinkAt: -1, nextBlink: 0, again: false,
       smile: 0, smileUntil: 0, nextSmile: 0,
-      typing: 0, keyAt: { Right: -1, Left: -1 }, nextKey: 0,
-      gest: 0, gestSide: 'Right', gestAt: -1, gestCool: 0, seed: Math.random() * 100,
+      typing: 0, nextKey: 0, seed: Math.random() * 100, dt: 0,
+      // gestures: a unit is one stretch of gesturing (hands up, a run of
+      // phrases, hands down); a phrase is one gesture inside it
+      arms: { Right: fakeArmState(), Left: fakeArmState() },
+      dom: Math.random() < 0.75 ? 'Right' : 'Left',
+      unit: null, phrase: null, recent: [], restUntil: 0, unitTry: 0, retract: 1,
+      energy: 0, silent: { type: 'rest', until: 0, side: 'Right' }, half: 0.32,
+      post: v3(0, 0, 0), postT: v3(0, 0, 0), postAt: 0,
       poseEnable: null
     };
   }
+
+  function fakeArmState() {
+    return {
+      p: null, v: v3(0, 0, 0), zeta: 0.85,
+      palm: -1, palmV: 0, flex: 0.1, flexV: 0, pole: 0.5, poleFwd: -0.3,
+      keyAt: -1, jit: v3(0, 0, 0), jitAt: 0, rest: v3(0, 0, 0), fidgetPalm: -1,
+      a: 0, b: 0, nLocal: null, seed: Math.random() * 1000
+    };
+  }
+
+  // Smooth value noise. Sums of sines never quite repeat either, but over a
+  // two-hour stream their beat pattern can be felt; hashed knots cannot.
+  function hash1(n) { var x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); }
+  function noise1(t, seed) {
+    var i = Math.floor(t), f = t - i, o = seed * 57.31;
+    var u = f * f * (3 - 2 * f);
+    var a = hash1(i + o), b = hash1(i + 1 + o);
+    return (a + (b - a) * u) * 2 - 1;
+  }
+  function fbm(t, seed) { return noise1(t, seed) * 0.65 + noise1(t * 2.13 + 7.7, seed + 9.1) * 0.35; }
   fakeReset();
 
   function rnd(a, b) { return a + Math.random() * (b - a); }
@@ -6050,6 +6076,8 @@
     }
     // People blink as the eyes jump to a new target.
     if (Math.random() < 0.4) fk.nextBlink = t;
+    // and the hands find something new to do
+    if (!fk.unit) fakeSilent(t);
   }
 
   function fakePickVowel(t) {
@@ -6070,6 +6098,7 @@
     var t = now() / 1000;
     var dt = fk.at ? clamp(t - fk.at, 0, 0.1) : 0;
     fk.at = t;
+    fk.dt = dt;
     if (!fk.nextBlink) { fk.nextBlink = t + rnd(1, 3); fk.nextSmile = t + rnd(20, 45); }
 
     // --- voice ---------------------------------------------------------
@@ -6086,18 +6115,18 @@
       fakePickVowel(t);
       fk.nodV += FAKE_DOWN * rnd(0.25, 0.55) * (0.4 + fk.env);
       if (Math.random() < 0.3) fk.rollV += rnd(-0.25, 0.25);
-      // the odd beat gesture on a strong onset
-      if (lvl > 0.45 && t > fk.gestCool && Math.random() < 0.35) {
-        fk.gestAt = t; fk.gestSide = Math.random() < 0.5 ? 'Right' : 'Left';
-        fk.gestCool = t + rnd(3, 6);
-      }
+      fakeBeat(lvl);
     } else if (fk.sylOpen && lvl < 0.09) fk.sylOpen = false;
     else if (fk.sylOpen && t - fk.vowelAt > rnd(0.16, 0.3)) fakePickVowel(t);
 
     // --- attention -------------------------------------------------------
-    if (fk.talk && !fk.wasTalk) { fk.smile = 0; fakeMode(t, 'camera'); }
+    if (fk.talk && !fk.wasTalk) {
+      fk.smile = 0; fakeMode(t, 'camera');
+      fk.unitTry = Math.max(fk.unitTry, t + rnd(0.2, 1.4));
+    }
     if (!fk.talk && fk.wasTalk) {
       fk.quietAt = t;
+      fk.retract = rnd(0.6, 1.9);
       // a closing smile after speaking, now and then
       if (Math.random() < 0.3) { fk.smile = 1; fk.smileUntil = t + rnd(1, 2.2); }
     }
@@ -6116,9 +6145,9 @@
     // --- head ------------------------------------------------------------
     var s = fk.seed;
     var wa = fk.talk ? 1.4 : 1;
-    var wx = (Math.sin(t * 0.37 + s) * 0.6 + Math.sin(t * 0.23 + s * 2) * 0.4) * 0.025 * wa;
-    var wy = (Math.sin(t * 0.29 + s * 3) * 0.6 + Math.sin(t * 0.13 + s) * 0.4) * 0.05 * wa;
-    var wz = (Math.sin(t * 0.31 + s * 5) * 0.5 + Math.sin(t * 0.19 + s * 4) * 0.5) * 0.03 * wa;
+    var wx = fbm(t * 0.33, s) * 0.025 * wa + fk.post.x;
+    var wy = fbm(t * 0.27, s + 3) * 0.05 * wa + fk.post.y;
+    var wz = fbm(t * 0.3, s + 5) * 0.03 * wa + fk.post.z;
     var o;
     o = spring(fk.head.x, fk.vel.x, fk.look.x + wx, 14, dt); fk.head.x = o[0]; fk.vel.x = o[1];
     o = spring(fk.head.y, fk.vel.y, fk.look.y + wy, 12, dt); fk.head.y = o[0]; fk.vel.y = o[1];
@@ -6141,15 +6170,18 @@
       }
     } else fk.eye = 1;
 
-    // --- hands -------------------------------------------------------------
-    var typingNow = !fk.talk && fk.mode === 'screen';
-    fk.typing += ((typingNow ? 1 : 0) - fk.typing) * (dt ? 1 - Math.exp(-dt / 0.4) : 1);
-    if (typingNow && t > fk.nextKey) {
-      fk.keyAt[Math.random() < 0.5 ? 'Right' : 'Left'] = t;
-      // bursts: mostly quick keys, now and then a pause to read
-      fk.nextKey = t + (Math.random() < 0.08 ? rnd(0.6, 1.4) : rnd(0.09, 0.22));
+    // --- hands and posture -----------------------------------------------
+    fakeGestures(t, dt);
+    // A posture shift every half minute or so - sitting back, leaning to one
+    // side - held, then shifted again. Small, slow, never the same.
+    if (t > fk.postAt) {
+      fk.postT.x = rnd(-0.03, 0.02); fk.postT.y = rnd(-0.05, 0.05); fk.postT.z = rnd(-0.04, 0.04);
+      fk.postAt = t + rnd(25, 90);
     }
-    fk.gest = fk.gestAt >= 0 && t - fk.gestAt < 1.3 ? Math.sin((t - fk.gestAt) / 1.3 * Math.PI) : 0;
+    var pk = dt ? 1 - Math.exp(-dt / 2.5) : 1;
+    fk.post.x += (fk.postT.x - fk.post.x) * pk;
+    fk.post.y += (fk.postT.y - fk.post.y) * pk;
+    fk.post.z += (fk.postT.z - fk.post.z) * pk;
 
     // --- write it where the tracker would have ---------------------------
     user.detected = true;
@@ -6212,15 +6244,256 @@
     } catch (e) { log('fake mode failed', e); }
   }
 
-  // Generated arms. Bones are aimed from their captured rest along directions
-  // built from the model's own shoulders and spine, so it holds on any bind
-  // pose and any facing - the laptop pose rests the forearms forward and in,
-  // toward a keyboard in front of the chest.
+  // ------------------------------------------------- fake mode: the hands
+  // Talking hands are built the way gesture research describes them: a *unit*
+  // is one excursion - the hands leave rest, run through one or more gesture
+  // *phrases*, and come back. Each phrase prepares (the hand travels to where
+  // the gesture happens), strokes and holds; the strokes are the voice's own
+  // syllable onsets, kicked into the wrist's spring, so the beats land on the
+  // speech and not on a clock.
+  //
+  // Nothing is a clip. Every phrase draws its kind (weighted away from the
+  // last ones used), its side, where in space it happens, how far it sweeps,
+  // the palm and the wrist from continuous ranges, and is then carried by
+  // springs and value noise. Two hours of it does not contain the same
+  // movement twice, which is the thing a looped animation gives away first.
+  //
+  // Positions are wrist targets relative to that arm's own shoulder, in arm
+  // lengths, along the model's own axes: x out from the body, y up, z forward.
+  // A two-bone IK puts the elbow on them, so the same numbers fit any
+  // proportions and any bind pose.
+  var FAKE_HOME = { laptop: v3(0.02, -0.5, 0.72), down: v3(0.1, -0.92, 0.12) };
+  var FAKE_GESTURES = { beat: 1, present: 0.8, shape: 0.5, point: 0.3, clasp: 0.35 };
+  // VRM binds in a T-pose with the palms facing the floor; the palm's local
+  // normal is read off that, once per hand.
+  var FAKE_BIND_PALM = v3(0, -1, 0);
+
+  function fakeHome() { return FAKE_HOME[cfg.fakeArms === 'down' ? 'down' : 'laptop']; }
+
+  function fakeOther(side) { return side === 'Right' ? 'Left' : 'Right'; }
+
+  function pickGesture() {
+    var total = 0, w = {}, k;
+    for (k in FAKE_GESTURES) {
+      var at = fk.recent.indexOf(k);
+      w[k] = FAKE_GESTURES[k] * (at === 0 ? 0.2 : at > 0 ? 0.55 : 1);
+      total += w[k];
+    }
+    var r = Math.random() * total, pick = 'beat';
+    for (k in w) { pick = k; r -= w[k]; if (r <= 0) break; }
+    fk.recent.unshift(pick);
+    if (fk.recent.length > 3) fk.recent.length = 3;
+    return pick;
+  }
+
+  // a slightly different copy for the second hand - people are not mirrors
+  function nearCopy(sp) {
+    var o = {};
+    for (var k in sp) o[k] = sp[k];
+    o.from = vadd(sp.from, v3(rnd(-0.03, 0.03), rnd(-0.03, 0.03), rnd(-0.03, 0.03)));
+    o.to = vadd(sp.to, v3(rnd(-0.03, 0.03), rnd(-0.03, 0.03), rnd(-0.03, 0.03)));
+    o.palm = sp.palm + rnd(-0.12, 0.12);
+    o.lag = rnd(0, 0.12);
+    return o;
+  }
+
+  function newPhrase(t) {
+    var type = pickGesture();
+    var ph = { type: type, t0: t, dur: rnd(1.2, 3.4), beat: 1, specs: { Right: null, Left: null } };
+    var one = Math.random() < 0.72 ? fk.dom : fakeOther(fk.dom);
+    var both = false, sp, base;
+    if (type === 'beat') {
+      both = Math.random() < 0.25;
+      base = v3(rnd(-0.05, 0.15), rnd(-0.32, -0.14), rnd(0.55, 0.72));
+      sp = { from: base, to: vadd(base, v3(rnd(-0.04, 0.04), rnd(-0.03, 0.05), rnd(-0.03, 0.03))),
+        palm: rnd(-0.35, 0.3), flex: rnd(-0.1, 0.15), pole: rnd(0.4, 0.8), poleFwd: -0.2 };
+      ph.beat = rnd(0.8, 1.3);
+    } else if (type === 'present') {
+      both = Math.random() < 0.4;
+      sp = { from: v3(rnd(-0.06, 0.04), rnd(-0.36, -0.28), rnd(0.58, 0.68)),
+        to: v3(rnd(0.14, 0.3), rnd(-0.32, -0.18), rnd(0.52, 0.64)),
+        palm: rnd(0.45, 0.95), flex: rnd(-0.3, -0.05), pole: rnd(0.6, 1), poleFwd: -0.25 };
+      ph.dur = rnd(1, 2.2); ph.beat = 0.5;
+    } else if (type === 'shape') {
+      both = true;
+      base = v3(Math.max(rnd(-0.18, -0.04), -fk.half + 0.24), rnd(-0.28, -0.12), rnd(0.52, 0.64));
+      sp = { from: base, to: vadd(base, v3(rnd(-0.03, 0.06), rnd(-0.03, 0.04), 0)),
+        palm: rnd(-0.15, 0.2), flex: 0, pole: rnd(0.4, 0.7), poleFwd: -0.2,
+        amp: rnd(0.04, 0.13), freq: rnd(0.35, 1.0), phase: rnd(0, 6.3) };
+      ph.dur = rnd(1.5, 3.5); ph.beat = 0.6;
+    } else if (type === 'point') {
+      sp = { from: v3(rnd(-0.12, 0.04), rnd(-0.2, -0.05), rnd(0.78, 0.86)),
+        palm: rnd(-0.7, -0.25), flex: rnd(-0.15, 0), pole: rnd(0.3, 0.6), poleFwd: -0.1 };
+      sp.to = sp.from;
+      ph.dur = rnd(0.6, 1.3); ph.beat = 1.2;
+    } else {
+      both = true;
+      base = v3(-fk.half + rnd(0.15, 0.2), rnd(-0.38, -0.26), rnd(0.56, 0.64));
+      sp = { from: base, to: base, palm: rnd(-0.1, 0.15), flex: 0.1, pole: rnd(0.3, 0.6),
+        poleFwd: -0.2, amp: rnd(0.01, 0.03), freq: rnd(0.2, 0.5), phase: rnd(0, 6.3) };
+      ph.dur = rnd(2, 5); ph.beat = 0.35;
+    }
+    sp.lag = 0;
+    // now and then the hand stays where the stroke left it for a moment
+    ph.hold = Math.random() < 0.3 ? rnd(0.3, 1.2) : 0;
+    if (both) {
+      ph.specs[fk.dom] = sp;
+      ph.specs[fakeOther(fk.dom)] = nearCopy(sp);
+    } else ph.specs[one] = sp;
+    return ph;
+  }
+
+  // What the hands do when they are not gesturing. Typing and the mouse
+  // belong to looking at the screen; resting, clasped, chin-on-hand and an
+  // idle fidget to everything else.
+  function fakeSilent(t) {
+    var r = Math.random(), laptop = cfg.fakeArms !== 'down';
+    var side = Math.random() < 0.75 ? fk.dom : fakeOther(fk.dom);
+    var type;
+    if (fk.talk) type = r < 0.7 ? 'rest' : 'clasp';
+    else if (fk.mode === 'screen' && laptop) type = r < 0.6 ? 'type' : r < 0.85 ? 'mouse' : 'rest';
+    else type = r < 0.5 ? 'rest' : r < 0.68 ? 'clasp' : r < 0.8 ? 'chin' : 'fidget';
+    fk.silent = { type: type, side: side, until: t + (type === 'chin' ? rnd(3, 8) : rnd(4, 12)) };
+    ['Right', 'Left'].forEach(function (k) {
+      fk.arms[k].rest = v3(rnd(-0.04, 0.04), rnd(-0.02, 0.03), rnd(-0.05, 0.03));
+    });
+  }
+
+  function endUnit(t, cool) {
+    fk.unit = null;
+    fk.phrase = null;
+    fk.restUntil = t + cool;
+    fakeSilent(t);
+  }
+
+  // Once per frame, from fakeStep: start and stop units, move through
+  // phrases, keep the silent activity fresh and tap the keys.
+  function fakeGestures(t, dt) {
+    fk.energy += (fk.env - fk.energy) * (dt ? 1 - Math.exp(-dt / 3) : 0);
+    if (fk.talk) {
+      if (!fk.unit && t >= fk.unitTry && t >= fk.restUntil) {
+        // louder, sustained speech gestures more; quiet speech mostly does not
+        var chance = 0.45 + 0.5 * Math.min(1, fk.energy * 2.5);
+        if (Math.random() < chance) {
+          fk.unit = { end: t + rnd(4, 16) };
+          fk.phrase = newPhrase(t);
+        } else fk.unitTry = t + rnd(1.5, 4);
+      }
+      if (fk.unit && t > fk.phrase.t0 + fk.phrase.dur + fk.phrase.hold) {
+        if (t > fk.unit.end) endUnit(t, rnd(2, 7));
+        else fk.phrase = newPhrase(t);
+      }
+    } else if (fk.unit && t - fk.quietAt > fk.retract) endUnit(t, rnd(0.5, 3));
+    if (!fk.unit && t > fk.silent.until) fakeSilent(t);
+
+    var typing = !fk.unit && fk.silent.type === 'type';
+    fk.typing += ((typing ? 1 : 0) - fk.typing) * (dt ? 1 - Math.exp(-dt / 0.4) : 1);
+    if (typing && t > fk.nextKey) {
+      fk.arms[Math.random() < 0.5 ? 'Right' : 'Left'].keyAt = t;
+      // bursts: mostly quick keys, now and then a pause to read
+      fk.nextKey = t + (Math.random() < 0.08 ? rnd(0.6, 1.4) : rnd(0.09, 0.22));
+    }
+  }
+
+  // A syllable onset: the stroke of whatever gesture is up.
+  function fakeBeat(lvl) {
+    if (!fk.unit || !fk.phrase) return;
+    for (var side in fk.phrase.specs) {
+      if (!fk.phrase.specs[side]) continue;
+      var st = fk.arms[side];
+      var imp = rnd(0.35, 0.7) * (0.5 + lvl) * fk.phrase.beat;
+      st.v.y -= imp;
+      st.v.z += imp * rnd(0, 0.3);
+      st.flexV += imp * 3;
+    }
+  }
+
+  // Where this hand wants to be right now, and with what palm, wrist and
+  // elbow. Written into `want`; returns the spring stiffness for the move.
+  function fakeWant(side, t, st, want, chin) {
+    var home = fakeHome();
+    var ph = fk.unit && fk.phrase;
+    var sp = ph && ph.specs[side];
+    var k = 14;
+    if (sp) {
+      var u = clamp((t - ph.t0 - sp.lag) / ph.dur, 0, 1);
+      u = u * u * (3 - 2 * u);
+      var p = vadd(sp.from, vmul(vsub(sp.to, sp.from), u));
+      if (sp.amp) p.x += Math.sin((t - ph.t0) * sp.freq * 6.283 + sp.phase) * sp.amp;
+      want.p = p; want.palm = sp.palm; want.flex = sp.flex;
+      want.pole = sp.pole; want.poleFwd = sp.poleFwd;
+      // the preparation is quick, the rest of the phrase is carried
+      return t - ph.t0 < 0.35 ? 34 : 24;
+    }
+    want.p = vadd(home, st.rest);
+    want.palm = cfg.fakeArms === 'down' ? -0.1 : -1;
+    want.flex = 0.12; want.pole = 0.12; want.poleFwd = -0.4;
+    if (ph) return 16;      // the hand that is not gesturing stays down
+    var s = fk.silent;
+    if (s.type === 'type') {
+      want.p = vadd(home, vmul(st.rest, 0.5));
+      var press = st.keyAt >= 0 ? Math.exp(-(t - st.keyAt) / 0.06) : 0;
+      want.p.y -= 0.025 * press;
+      want.flex = 0.15 + 0.25 * press;
+      k = 22;
+    } else if (s.type === 'mouse' && side === s.side) {
+      if (t > st.jitAt) {
+        st.jit = v3(rnd(-0.03, 0.03), 0, rnd(-0.03, 0.03));
+        st.jitAt = t + (Math.random() < 0.3 ? rnd(0.8, 2.5) : rnd(0.15, 0.6));
+      }
+      want.p = vadd(vadd(home, v3(0.2, -0.02, -0.06)), st.jit);
+      k = 30;
+    } else if (s.type === 'clasp') {
+      want.p = v3(-fk.half + 0.17, -0.32 + st.rest.y, 0.6 + st.rest.z);
+      want.palm = 0; want.flex = 0.1;
+    } else if (s.type === 'chin' && side === s.side && chin) {
+      want.p = chin; want.palm = 0.2; want.flex = 0.5; want.pole = 0.15; want.poleFwd = 0.6;
+      k = 10;
+    } else if (s.type === 'fidget' && side === s.side) {
+      if (t > st.jitAt) {
+        st.jit = v3(rnd(-0.06, 0.06), rnd(-0.02, 0.05), rnd(-0.06, 0.04));
+        st.jitAt = t + rnd(1.5, 4);
+        st.fidgetPalm = rnd(-1, -0.5);
+      }
+      want.p = vadd(want.p, st.jit);
+      want.palm = st.fidgetPalm || -1;
+      k = 9;
+    }
+    return k;
+  }
+
+  function springAxis(st, key, to, k, dt) {
+    var c = 2 * st.zeta * Math.sqrt(k);
+    st.v[key] += (k * (to - st.p[key]) - c * st.v[key]) * dt;
+    st.p[key] += st.v[key] * dt;
+  }
+
+  // The palm's normal in the hand bone's own space, read from the bind pose:
+  // the product of every rest rotation from the scene root down.
+  function bindPalm(hand) {
+    var chain = [];
+    for (var n = hand; n; n = n.parent) chain.push(n);
+    var q = { x: 0, y: 0, z: 0, w: 1 };
+    for (var i = chain.length - 1; i >= 0; i--) {
+      var r = chain[i].isBone ? restQuat(chain[i]) : chain[i].quaternion;
+      q = {
+        x: q.w * r.x + q.x * r.w + q.y * r.z - q.z * r.y,
+        y: q.w * r.y - q.x * r.z + q.y * r.w + q.z * r.x,
+        z: q.w * r.z + q.x * r.y - q.y * r.x + q.z * r.w,
+        w: q.w * r.w - q.x * r.x - q.y * r.y - q.z * r.z
+      };
+    }
+    return qRotate({ x: -q.x, y: -q.y, z: -q.z, w: q.w }, FAKE_BIND_PALM);
+  }
+
+  var fakeWantBuf = { p: null, palm: -1, flex: 0, pole: 0.5, poleFwd: -0.3 };
+
   function fakeArm(vrm, upper, lower, hand) {
     var c = armCache(vrm);
     if (!c.ok || !upper || !lower || !hand) return false;
     var right = upper === c.ru;
     var side = right ? 'Right' : 'Left';
+    var st = fk.arms[side];
     var pr = worldPos(c.ru), pl = worldPos(c.lu), ph = worldPos(c.hips);
     if (!pr || !pl || !ph) return false;
     var lat = vnorm(vsub(pr, pl));
@@ -6229,21 +6502,91 @@
     if (!lat || !up) return false;
     var fwd = vcross(up, lat);
     var out = right ? lat : vmul(lat, -1);
-    var du, dl;
-    if (cfg.fakeArms === 'down') {
-      du = vadd(vadd(vmul(up, -1), vmul(fwd, 0.08)), vmul(out, 0.14));
-      dl = vadd(vmul(up, -0.95), vmul(fwd, 0.28));
-    } else {
-      var press = fk.keyAt[side] >= 0 ? Math.exp(-(now() / 1000 - fk.keyAt[side]) / 0.06) : 0;
-      var lift = (fk.gestSide === side ? fk.gest : 0) * 0.45 - press * 0.08 * fk.typing;
-      du = vadd(vadd(vmul(up, -0.82), vmul(fwd, 0.42)), vmul(out, 0.22));
-      dl = vadd(vadd(vmul(fwd, 0.93), vmul(up, -0.1 + lift)), vmul(out, -0.3));
+    var sh = right ? pr : pl;
+
+    if (!st.a) {
+      st.a = dist3(sh, worldPos(lower));
+      st.b = dist3(worldPos(lower), worldPos(hand));
+      if (!(st.a > 1e-4 && st.b > 1e-4)) { st.a = 0; return false; }
+      st.nLocal = bindPalm(hand);
     }
-    du = vnorm(du); dl = vnorm(dl);
-    if (!du || !dl) return false;
-    aimBone(c, upper, lower, du);
-    aimBone(c, lower, hand, dl);
+    var L = st.a + st.b;
+    fk.half = dist3(pr, pl) / 2 / L;
+
+    // chin-on-hand: a point under and in front of the jaw, in this arm's frame
+    var chin = null;
+    if (fk.silent.type === 'chin' && fk.silent.side === side) {
+      var hb = boneNode(vrm, 'head');
+      var hp = hb && worldPos(hb);
+      if (hp) {
+        var rel = vsub(vadd(vadd(hp, vmul(fwd, 0.1)), vmul(up, -0.13)), sh);
+        chin = v3(vdot(rel, out) / L, vdot(rel, up) / L, vdot(rel, fwd) / L);
+      }
+    }
+
+    var t = now() / 1000, dt = fk.dt;
+    var w = fakeWantBuf;
+    var k = fakeWant(side, t, st, w, chin);
+    // a breath of drift on every target, so a held hand is never frozen
+    var s = st.seed;
+    w.p.x += fbm(t * 0.4, s) * 0.012;
+    w.p.y += fbm(t * 0.37, s + 1) * 0.012;
+    w.p.z += fbm(t * 0.43, s + 2) * 0.012;
+    if (!st.p) st.p = v3(w.p.x, w.p.y, w.p.z);
+    if (dt) {
+      springAxis(st, 'x', w.p.x, k, dt);
+      springAxis(st, 'y', w.p.y, k, dt);
+      springAxis(st, 'z', w.p.z, k, dt);
+      var cp = 2 * Math.sqrt(k);
+      st.palmV += (k * (w.palm - st.palm) - cp * st.palmV) * dt; st.palm += st.palmV * dt;
+      st.flexV += (k * 1.5 * (w.flex - st.flex) - cp * 1.2 * st.flexV) * dt; st.flex += st.flexV * dt;
+      var pe = 1 - Math.exp(-dt / 0.25);
+      st.pole += (w.pole - st.pole) * pe;
+      st.poleFwd += (w.poleFwd - st.poleFwd) * pe;
+    }
+
+    // two-bone IK: the wrist on the target, the elbow toward the pole
+    var T = vadd(vadd(vmul(out, st.p.x * L), vmul(up, st.p.y * L)), vmul(fwd, st.p.z * L));
+    var dir = vnorm(T);
+    if (!dir) return false;
+    var d = clamp(vlen(T), Math.abs(st.a - st.b) + 1e-3, L * 0.995);
+    var cosA = clamp((st.a * st.a + d * d - st.b * st.b) / (2 * st.a * d), -1, 1);
+    var sinA = Math.sqrt(1 - cosA * cosA);
+    var hint = vadd(vadd(vmul(up, -1), vmul(out, st.pole)), vmul(fwd, st.poleFwd));
+    var pp = vnorm(perpTo(hint, dir)) || vnorm(perpTo(vmul(up, -1), dir)) || vnorm(perpTo(out, dir));
+    if (!pp) return false;
+    var eDir = vadd(vmul(dir, cosA), vmul(pp, sinA));
+    var fDir = vnorm(vsub(vmul(dir, d), vmul(eDir, st.a)));
+    if (!fDir) return false;
+    aimBone(c, upper, lower, eDir);
+    aimBone(c, lower, hand, fDir);
     hand.quaternion.copy(restQuat(hand));
+
+    // Palm: -1 faces the desk, 0 faces the other hand, 1 faces up - the way a
+    // forearm actually supinates. Split between forearm and wrist so neither
+    // twists far enough to wring a low-poly mesh.
+    if (st.nLocal) {
+      hand.getWorldQuaternion(c.qB);
+      var nNow = qRotate(c.qB, st.nLocal);
+      // The back of a pronated hand faces up on a level forearm; on one
+      // hanging down the palm faces back, on one raised it faces forward.
+      // Blending the reference keeps it defined at every elevation.
+      var vd = vdot(fDir, up);
+      var a1 = vnorm(perpTo(vadd(vmul(up, -(1 - Math.abs(vd))), vmul(fwd, vd)), fDir));
+      var a2 = a1 && vnorm(perpTo(perpTo(vmul(out, -1), fDir), a1));
+      if (a1 && a2) {
+        var phi = (clamp(st.palm, -1, 1) + 1) / 2 * Math.PI;
+        var wantN = vadd(vmul(a1, Math.cos(phi)), vmul(a2, Math.sin(phi)));
+        var ang = twistAngle(nNow, wantN, fDir);
+        if (ang !== null) {
+          rollBone(c, lower, fDir, ang * 0.6);
+          rollBone(c, hand, fDir, ang * 0.4);
+        }
+        // wrist flexion: the hand tips toward its palm
+        var fx = vnorm(vcross(fDir, wantN));
+        if (fx) rollBone(c, hand, fx, clamp(st.flex, -0.6, 0.9) * 0.6);
+      }
+    }
     armDbg[side].live = false;
     armDbg[side].reason = 'fake';
     return true;
@@ -6284,6 +6627,8 @@
       enabled: !!cfg.fake, driving: fakeOwned, mode: fk.mode, talking: fk.talk,
       level: +fk.lvl.toFixed(3), env: +fk.env.toFixed(3), vowel: fk.vowel,
       smile: fk.smile, typing: +fk.typing.toFixed(2), mic: mic.state,
+      energy: +fk.energy.toFixed(3), gesture: fk.unit && fk.phrase ? fk.phrase.type : null,
+      hands: fk.unit ? 'gesture' : fk.silent.type, recent: fk.recent.slice(),
       head: { x: +fk.head.x.toFixed(3), y: +fk.head.y.toFixed(3), z: +fk.head.z.toFixed(3) }
     };
   }

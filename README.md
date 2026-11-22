@@ -102,8 +102,19 @@ animates itself and the microphone is the mouth.
   slow head drift, natural blinks (sometimes doubled, often on a glance) and
   the odd brief smile.
 - **While you speak** it faces the camera, nods on syllable onsets, tilts now
-  and then, blinks more often, and lifts a forearm on a strong beat. A short
-  smile sometimes closes a sentence.
+  and then and blinks more often. The hands gesture the way people do: they
+  leave the keyboard, run through a few gestures - beats that land on your
+  syllables, an open-palm "presenting" sweep, both hands shaping something,
+  a short point at the camera, hands together - then go back down when you
+  pause. Louder, sustained speech gestures more; quiet speech mostly does not.
+  A short smile sometimes closes a sentence.
+- **Never a loop.** Nothing is a recorded clip. Every gesture draws its kind
+  (weighted away from the last few), side, position, sweep, palm and wrist
+  from continuous ranges, rides on springs and smooth noise, and is timed by
+  your voice - so two hours of streaming does not contain the same movement
+  twice. Posture also shifts slowly every half minute or so.
+- **Hands while silent**: typing and using the mouse while looking at the
+  screen; otherwise resting, hands together, chin on hand, or a small fidget.
 - **Mouth**: the cell follows the voice. With sounds recorded in **Calibrate
   mouths** the texture follows the closest recorded sound; without them each
   syllable picks a vowel.
