@@ -3852,7 +3852,7 @@
   var mic = { state: 'off', epoch: 0, ctx: null, stream: null, track: null, source: null,
     analyser: null, buffer: null, at: -Infinity, level: 0, reads: 0, ms: 0, error: null,
     spectrum: null, feature: null, featureOk: false, rms: 0, spectralReads: 0,
-    vowel: '', candidate: '', candidateReads: 0, classified: -1 };
+    vowel: '', tail: '', candidate: '', candidateReads: 0, classified: -1 };
 
   function normalizeMicFeature(f) {
     var sum = 0;
@@ -3901,8 +3901,11 @@
 
   function micVowel() {
     if (mic.level < 0.05) {
+      // Between words: forget the decision so the next word is read fresh, but
+      // keep the last vowel while the mouth closes. Answering 'a' here put the
+      // tail of every word on the open cell.
       mic.vowel = mic.candidate = ''; mic.candidateReads = 0;
-      return 'a';
+      return mic.tail || 'a';
     }
     if (!cfg.micMouth || !mic.featureOk) return mic.vowel || 'a';
     // Render retries cannot confirm a change; only new audio readings can.
@@ -3916,13 +3919,19 @@
       var d = micDistance(mic.feature, cfg.micMouth[key]);
       if (d < distance) { distance = d; best = key; }
     }
-    if (mic.vowel && cfg.micMouth[mic.vowel] &&
-        micDistance(mic.feature, cfg.micMouth[mic.vowel]) <= distance * (1 + cfg.mouthStick) + 0.005) {
-      best = mic.vowel;
-    }
+    var held = mic.vowel && cfg.micMouth[mic.vowel]
+      ? micDistance(mic.feature, cfg.micMouth[mic.vowel]) : Infinity;
+    if (held <= distance * (1 + cfg.mouthStick) + 0.005) best = mic.vowel;
+    // One read is 50 ms at the 20 Hz cap and a spoken vowel lasts 100-200, so
+    // two confirming reads spent most of every vowel on the previous one and
+    // skipped a short one outright - the mouth held the last vowel through it.
+    // A clear win switches on its own read; only a near call has to repeat.
+    var decisive = mic.vowel && best !== mic.vowel &&
+      held > distance * 2 * (1 + cfg.mouthStick) + 0.01;
     if (best !== mic.candidate) { mic.candidate = best; mic.candidateReads = 0; }
     mic.candidateReads++;
-    if (!mic.vowel || mic.candidateReads >= 2) mic.vowel = best;
+    if (!mic.vowel || decisive || mic.candidateReads >= 2) mic.vowel = best;
+    mic.tail = mic.vowel;
     return mic.vowel;
   }
   var micButton = null, micNote = null, micSelect = null, micModeNote = null;
@@ -6249,7 +6258,10 @@
     if (!proxy) return;
     var w = 0, key = null;
     if (mic.state === 'active' && !cfg.preview) {
-      w = clamp(fk.env * 1.6, 0, 1);
+      // The mouth follows the level, not `fk.env`: the envelope releases over
+      // 160 ms for the head's sake, which held the mouth open on its vowel for
+      // a quarter of a second after every word.
+      w = clamp(fk.lvl * 1.6, 0, 1);
       if (w < 0.06) w = 0;
       key = cfg.micMouth ? micVowel() : fk.vowel;
     }

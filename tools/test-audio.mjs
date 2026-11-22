@@ -3,7 +3,7 @@ import { runtime } from './test-support.mjs';
 
 let time = 0, amplitude = 0, bias = 0, requested = 0, reads = 0;
 let created = 0, closed = 0, stopped = 0, disconnected = 0;
-let spectralReads = 0, frequency = 750;
+let spectralReads = 0, frequency = 750, frequency2 = 0, amplitude2 = 0;
 let resolvePermission, rejectPermission, ended, constraintsUsed;
 let devices = [{ kind: 'audioinput', deviceId: 'usb', label: 'USB microphone' },
   { kind: 'videoinput', deviceId: 'camera', label: 'Camera' }];
@@ -21,6 +21,7 @@ class AudioContext {
   }, getFloatFrequencyData(buffer) {
     spectralReads++; spectralBuffers.add(buffer); buffer.fill(-Infinity);
     buffer[Math.round(frequency / (48000 / this.fftSize))] = 20 * Math.log10(amplitude || 1e-20);
+    if (frequency2) buffer[Math.round(frequency2 / (48000 / this.fftSize))] = 20 * Math.log10(amplitude2 || 1e-20);
   } }; }
   createMediaStreamSource() { return {
     connect() {}, disconnect() { disconnected++; }
@@ -179,14 +180,22 @@ for (const key of ['a', 'i', 'u']) {
   assert.ok(values[key] > 0.5, `recorded ${key.toUpperCase()} selects its own mouth texture`);
   assert.equal(Object.values(values).filter(v => v > 0).length, 1, 'audio vowels never blend textures');
 }
-frequency = tones.i; time += 50; r.driveVisemes(vrm, rig);
-assert.equal(r.mic.vowel, 'u', 'one new sample cannot flicker to a different vowel');
+// a near call: mostly I, with U still in it
+frequency = tones.i; frequency2 = tones.u; amplitude2 = 0.065;
+time += 50; r.driveVisemes(vrm, rig);
+assert.equal(r.mic.vowel, 'u', 'one ambiguous sample cannot flicker to a different vowel');
 for (let i = 0; i < 100; i++) r.driveVisemes(vrm, rig);
 assert.equal(r.mic.vowel, 'u', 'render retries cannot confirm a new vowel');
 time += 50; r.driveVisemes(vrm, rig);
 assert.equal(r.mic.vowel, 'i');
+frequency2 = 0; amplitude2 = 0;
+frequency = tones.u; time += 50; r.driveVisemes(vrm, rig);
+assert.equal(r.mic.vowel, 'u', 'a clear vowel switches on its own read instead of holding the last one');
 amplitude = 0;
-for (let i = 0; i < 10; i++) { time += 50; r.driveVisemes(vrm, openRig); }
+for (let i = 0; i < 10; i++) {
+  time += 50; r.driveVisemes(vrm, openRig);
+  for (const k in values) if (values[k] > 0) assert.equal(k, 'u', 'a closing mouth keeps its last vowel, not the open cell');
+}
 assert.equal(Object.values(values).filter(v => v > 0).length, 0, 'calibrated speech closes during silence');
 const quietReads = spectralReads;
 for (let i = 0; i < 10; i++) { time += 50; r.driveVisemes(vrm, rig); }
