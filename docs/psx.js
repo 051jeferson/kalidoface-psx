@@ -14,7 +14,7 @@
  *   PSX.cam(controls)            - the orbit camera, after the load aims it at the head
  *   PSX.tick(vrm)                - called once per frame, after vrm.update()
  *   PSX.face(vrm, rig)           - the solved Kalidokit face, before it lands
- *   PSX.headGain() / bodyGain() / leanGain() / spineLean() / armGain()
+ *   PSX.headGain() / bodyGain() / torsoPitch() / leanGain() / spineLean() / armGain()
  *                                - neck, torso pitch, torso lean, and arm rotation gain
  *   PSX.pose(world, image, hands) - the holistic landmarks, before Kalidokit
  *   PSX.arm(...)                 - retargets one arm; true suppresses the rig
@@ -182,6 +182,10 @@
     // the head and keeps a fixed ratio to it, so the head-turn calibration
     // step is what sets it - there is nothing a slider of its own could say.
     bodyGain: 0.05,
+    // Degrees of head pitch the torso ignores. People nod and look down at a
+    // desk with the neck alone; the back only follows a large pitch. Stock has
+    // no dead zone, so every nod bent the spine.
+    torsoDead: 15,
     // the same three bones' lean and twist, which come from the pose solver
     // rather than the head. Stock shares bodyGain; the lean calibration needs
     // them apart, since one signal wants a small gain and the other a large one.
@@ -409,6 +413,7 @@
     mouthStick: { min: 0, max: 1 },
     headGain: { min: 0, max: 1.5 },
     bodyGain: { min: 0, max: 0.2 },
+    torsoDead: { min: 0, max: 45 },
     leanGain: { min: 0, max: 1 },
     leanHead: { min: 0, max: 1 },
     armGain: { min: 0.5, max: 2.5 },
@@ -4288,6 +4293,19 @@
   // measured", which is not a state to leave anyone in.
   function headGain() { return cfg.headGain; }
   function bodyGain() { return cfg.bodyGain; }
+
+  // The torso's pitch rides on the head's (three chest bones, each head.x * c).
+  // Only the part of the head pitch past the dead zone reaches them, through a
+  // soft knee so the back does not start with a visible step. Stock is x * c.
+  var TORSO_KNEE = 0.08;
+  function torsoPitch(x, c) {
+    x = +x || 0;
+    var dz = (+cfg.torsoDead || 0) * Math.PI / 180;
+    var e = Math.abs(x) - dz;
+    var k = dz > 0 ? Math.min(TORSO_KNEE, dz) : 0;
+    var out = e >= k ? e : e <= -k ? 0 : (e + k) * (e + k) / (4 * k);
+    return (x < 0 ? -out : out) * c;
+  }
   function leanGain() { return cfg.leanGain; }
   function armGain() { return cfg.armGain; }
 
@@ -7753,6 +7771,7 @@
     'Motion Calibration': 'Calibragem de movimento',
     'Head / neck gain': 'Ganho de cabeça / pescoço',
     'Torso gain': 'Ganho do torso',
+    'Torso follows head past': 'Tronco acompanha a cabeça a partir de',
     'Torso lean gain': 'Ganho de inclinação do torso',
     'Head-tilt isolation': 'Isolar inclinação da cabeça',
     'Tilt your head to one side': 'Incline a cabeça para um lado',
@@ -8113,7 +8132,7 @@
 
   var EXPECTED_HOOKS = {
     setupRenderer: 1, aa: 1, smaa: 1, fingers: 1, onModel: 1, tick: 1,
-    face: 1, brow: 1, headGain: 1, bodyGain: 1, leanGain: 1, spineLean: 1, armGain: 1,
+    face: 1, brow: 1, headGain: 1, bodyGain: 1, torsoPitch: 3, leanGain: 1, spineLean: 1, armGain: 1,
     breath: 1, idle: 1,
     smooth: 7, frame: 1, nextTrack: 1, frameGate: 2,
     mpOptions: 2, shadows: 1, shadowSize: 4, overlay: 3, overlayOpen: 1, gaze: 1,
@@ -9900,6 +9919,7 @@
     // arc, both scale up together and a nod takes the whole upper body with
     // it. This slider is the manual way back down; the wizard overwrites it.
     addRange(mo, 'bodyGain', T('Torso gain'), 0, 0.2, 0.005, function (v) { return v.toFixed(3) + 'x'; }, STG);
+    addRange(mo, 'torsoDead', T('Torso follows head past'), 0, 45, 1, function (v) { return Math.round(v) + '°'; }, STG);
     addRange(mo, 'leanGain', T('Torso lean gain'), 0, 1, 0.02, function (v) { return v.toFixed(2) + 'x'; }, STG);
 
     // Everything below is measured by the wizard or left alone. Eleven sliders
@@ -12073,6 +12093,7 @@
 
     headGain: headGain,
     bodyGain: bodyGain,
+    torsoPitch: torsoPitch,
     leanGain: leanGain,
     spineLean: spineLean,
     armGain: armGain,

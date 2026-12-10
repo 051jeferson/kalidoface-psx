@@ -46,8 +46,8 @@
       "replace": ",-.3,.3)*a},i?1:window.PSX.smooth(.04+Ke*4))},Ms=(l,e,t,n=!"
     },
     {
-      "find": "me.Spine);let c=.05;r&&zt(r,{x:ae(e",
-      "replace": "me.Spine);let c=window.PSX.bodyGain(),ps=window.PSX.leanGain();t.Spine&&(t.Spine.z=window.PSX.spineLean(t.Spine.z,e.head.z));r&&zt(r,{x:ae(e"
+      "find": "me.Spine);let c=.05;",
+      "replace": "me.Spine);let c=window.PSX.bodyGain(),ps=window.PSX.leanGain();t.Spine&&(t.Spine.z=window.PSX.spineLean(t.Spine.z,e.head.z));"
     },
     {
       "find": "*2,-.3,.3)},i?1:.04+Ke*2),u&&zt(u,{x:ae(",
@@ -131,15 +131,15 @@
     },
     {
       "find": "r&&zt(r,{x:ae(e.head.x*c,-.3,.3),z:E(de).holistic.enable?ae(t.Spine.z*c,-.7,.7)*a:ae(e.head.z*c,-.1,.1)*a,y:E(de).holistic.enable?ae(t.Spine.y*c*.2,-.7,.7)",
-      "replace": "r&&zt(r,{x:ae(e.head.x*c,-.3,.3)+window.PSX.breath(),z:E(de).holistic.enable?ae(t.Spine.z*ps,-.7,.7)*a:ae(e.head.z*c,-.1,.1)*a,y:E(de).holistic.enable?ae(t.Spine.y*ps*.2,-.7,.7)"
+      "replace": "r&&zt(r,{x:ae(window.PSX.torsoPitch(e.head.x,c),-.3,.3)+window.PSX.breath(),z:E(de).holistic.enable?ae(t.Spine.z*ps,-.7,.7)*a:ae(e.head.z*c,-.1,.1)*a,y:E(de).holistic.enable?ae(t.Spine.y*ps*.2,-.7,.7)"
     },
     {
       "find": "u&&zt(u,{x:ae(e.head.x*c,-.3,.3),z:E(de).holistic.enable?ae(t.Spine.z*c,-.7,.7)*a:ae(e.head.z*c,-.3,.3)*a,y:E(de).holistic.enable?ae(t.Spine.y*c*.2,-.4,.4)",
-      "replace": "u&&zt(u,{x:ae(e.head.x*c,-.3,.3),z:E(de).holistic.enable?ae(t.Spine.z*ps,-.7,.7)*a:ae(e.head.z*c,-.3,.3)*a,y:E(de).holistic.enable?ae(t.Spine.y*ps*.2,-.4,.4)"
+      "replace": "u&&zt(u,{x:ae(window.PSX.torsoPitch(e.head.x,c),-.3,.3),z:E(de).holistic.enable?ae(t.Spine.z*ps,-.7,.7)*a:ae(e.head.z*c,-.3,.3)*a,y:E(de).holistic.enable?ae(t.Spine.y*ps*.2,-.4,.4)"
     },
     {
       "find": "o&&zt(o,{x:ae(e.head.x*c,-.3,.3),z:E(de).holistic.enable?ae(t.Spine.z*c,-.7,.7)*a:ae(e.head.z*c,-.1,.1)*a,y:E(de).holistic.enable?ae(t.Spine.y*c*.2,-.4,.4)",
-      "replace": "o&&zt(o,{x:ae(e.head.x*c,-.3,.3),z:E(de).holistic.enable?ae(t.Spine.z*ps,-.7,.7)*a:ae(e.head.z*c,-.1,.1)*a,y:E(de).holistic.enable?ae(t.Spine.y*ps*.2,-.4,.4)"
+      "replace": "o&&zt(o,{x:ae(window.PSX.torsoPitch(e.head.x,c),-.3,.3),z:E(de).holistic.enable?ae(t.Spine.z*ps,-.7,.7)*a:ae(e.head.z*c,-.1,.1)*a,y:E(de).holistic.enable?ae(t.Spine.y*ps*.2,-.4,.4)"
     },
     {
       "find": "class oo extends pe{constructor(e){super();_e(this,e,ro,ao,me,{})}}",

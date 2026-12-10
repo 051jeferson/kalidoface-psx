@@ -89,6 +89,7 @@
         brow: function (lm, v) { return v; },
         headGain: function () { return 1; },
         bodyGain: function () { return 0.05; },
+        torsoPitch: function (x, c) { return x * c; },
         leanGain: function () { return 0.05; },
         spineLean: function (z) { return z; },
         // stock behaviour: the chest pitch keeps its flat value, breath adds 0
