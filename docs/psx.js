@@ -239,6 +239,9 @@
     fake: false,
     // where the generated arms rest: forearms forward on a laptop, or down
     fakeArms: 'laptop',
+    // How cartoon the directed head is: 0 follows the camera with only the
+    // tremble filtered, 1 snaps into wide, held, overshooting poses.
+    fakeStyle: 0.6,
     // Aim the arm at the hand the camera saw instead of replaying Kalidokit's
     // solved angles. Not a panel control - it is the rig, and the one thing
     // that turns it off is a model whose arm it cannot drive, which it works
@@ -402,6 +405,7 @@
     micSensitivity: { min: 0.5, max: 4 },
     micMode: { one: ['assist', 'speech'] },
     fakeArms: { one: ['laptop', 'down'] },
+    fakeStyle: { min: 0, max: 1 },
     eyeShutAt: { min: 0.05, max: 0.95 },
     eyeFurrowLift: { min: 0, max: 0.6 },
     browGain: { min: 0.25, max: 4 },
@@ -3939,12 +3943,20 @@
     mic.tail = mic.vowel;
     return mic.vowel;
   }
-  var micButton = null, micNote = null, micSelect = null, micModeNote = null;
+  var micButton = null, micNote = null, micSelect = null, micModeNote = null, micModeSel = null;
   var fakeMicBtn = null, fakeNote = null;
   var micDevices = [], micDeviceValues = [''], micListEpoch = 0;
 
+  // Fake mode always takes speech from the microphone and leaves the camera
+  // the smile and the expressions: the camera's mouth as the speech signal,
+  // with the microphone only assisting, is the combination that read worst.
+  // Not a choice inside the mode - the select is locked while it is on.
+  function micSpeechMode() {
+    return cfg.micMode === 'speech' || !!cfg.fake;
+  }
+
   function micSpeech() {
-    return mic.state === 'active' && cfg.micMode === 'speech' && !calRun && !cfg.preview;
+    return mic.state === 'active' && micSpeechMode() && !calRun && !cfg.preview;
   }
 
   function paintMicDevices() {
@@ -4003,8 +4015,16 @@
       micButton.setAttribute('aria-pressed', String(mic.state === 'active'));
     }
     if (micNote) micNote.textContent = T('mic.' + mic.state);
-    if (micModeNote) micModeNote.textContent = T('mic.mode.' + cfg.micMode);
-    if (micModeNote && cfg.micMode === 'speech') {
+    var mode = micSpeechMode() ? 'speech' : 'assist';
+    if (micModeSel) {
+      micModeSel.disabled = !!cfg.fake;
+      // show what is in force; the saved choice comes back with the mode off
+      micModeSel.value = mode === 'speech' ? '1' : '0';
+      micModeSel.title = cfg.fake ? T('mic.mode.fake') : '';
+    }
+    if (micModeNote) micModeNote.textContent = T('mic.mode.' + mode);
+    if (micModeNote && cfg.fake) micModeNote.textContent = T('mic.mode.fake') + ' ' + micModeNote.textContent;
+    if (micModeNote && mode === 'speech') {
       micModeNote.textContent += ' ' + T(cfg.micMouth ? 'mic.cal.ready' : 'mic.cal.needed');
     }
   }
@@ -4090,7 +4110,7 @@
     var mean = sum / mic.buffer.length;
     var rms = Math.sqrt(Math.max(0, squares / mic.buffer.length - mean * mean));
     mic.rms = rms;
-    var floor = cfg.micMouth && cfg.micMode === 'speech'
+    var floor = cfg.micMouth && micSpeechMode()
       ? Math.max(0.012, cfg.micMouth.noise * 2.5 * cfg.micSensitivity) : 0.012;
     var level = clamp((rms * cfg.micSensitivity - floor) / 0.08, 0, 1);
     mic.level += (level - mic.level) * (level > mic.level ? 0.8 : 0.6);
@@ -4299,6 +4319,12 @@
   // soft knee so the back does not start with a visible step. Stock is x * c.
   var TORSO_KNEE = 0.08;
   function torsoPitch(x, c) {
+    // fake mode owns the torso outright: its lean, a share of the head's own
+    // pitch and the syllable bob, split over the three bones this feeds
+    if (fakeOwned) {
+      var sty = clamp(num(cfg.fakeStyle), 0, 1);
+      return (fk.body.x + fk.bob + fk.head.x * (0.2 + 0.2 * sty)) / 3;
+    }
     x = +x || 0;
     var dz = (+cfg.torsoDead || 0) * Math.PI / 180;
     var e = Math.abs(x) - dz;
@@ -4306,7 +4332,9 @@
     var out = e >= k ? e : e <= -k ? 0 : (e + k) * (e + k) / (4 * k);
     return (x < 0 ? -out : out) * c;
   }
-  function leanGain() { return cfg.leanGain; }
+  // 1 while fake mode drives: it writes Spine.* as the angles it wants, and
+  // the tracked-lean gain (0.05 by default) would erase the body's acting
+  function leanGain() { return fakeOwned ? 1 : cfg.leanGain; }
   function armGain() { return cfg.armGain; }
 
   // The pose solver reports head roll as a torso lean. Subtract only the
@@ -4315,7 +4343,7 @@
   // the other way. Off / uncalibrated is identity, which is stock.
   function spineLean(z, headZ) {
     z = num(z);
-    if (!(cfg.leanHead > 0)) return z;
+    if (fakeOwned || !(cfg.leanHead > 0)) return z;
     var couple = cfg.leanHead * num(headZ);
     if (couple * z <= 0) return z;
     if (Math.abs(couple) >= Math.abs(z)) return 0;
@@ -4645,6 +4673,15 @@
     // ratio it does upstream, instead of flattening every bone onto one
     // cutoff and making the whole body turn as one board.
     var n = frameDt > 1e-4 ? clamp((t - 0.04) / frameDt, 1, 8) : 4;
+    // Fake mode's springs already are the filter, and the snap and overshoot
+    // they make are the point - a one-euro low-pass on top turned every held
+    // pose back into a slow glide. The head follows them almost as written;
+    // the torso keeps a short lag behind it, which is follow-through rather
+    // than smoothing.
+    if (fakeOwned) {
+      var tau = Math.max(0.012, 0.09 * (4 / n - 1) + 0.012);
+      return clamp(1 - Math.exp(-frameDt / tau), 0.002, 1);
+    }
     var a = euroAlpha(frameDt, speedNow, n / 4);
     // A frame the sanity check does not believe still reaches the neck and the
     // torso - there is no hook that can drop it. Crawling toward it instead of
@@ -6020,6 +6057,9 @@
   var FAKE_DOWN = -1;
   var realAt = -Infinity;
   var fakeOwned = false;
+  // Console-only: a function of time in seconds returning a voice level, so
+  // the generator can be watched talking without a microphone. Not saved.
+  var fakeVoiceFn = null;
   var fk = null;
 
   function fakeReset() {
@@ -6038,7 +6078,17 @@
       unit: null, phrase: null, recent: [], restUntil: 0, unitTry: 0, retract: 1,
       energy: 0, silent: { type: 'rest', until: 0, side: 'Right' }, half: 0.32,
       post: v3(0, 0, 0), postT: v3(0, 0, 0), postAt: 0,
-      poseEnable: null
+      poseEnable: null,
+      // camera as director: the raw tracked head, its filtered copy, the
+      // person's own centre, the pose being held and the last thing written
+      cued: false, raw: v3(0, 0, 0), rawAt: -1, rf: null, ctr: null,
+      hold: v3(0, 0, 0), pend: 0, settle: 0, snaps: 0,
+      wrote: { x: NaN, y: NaN, z: NaN }, mouthLvl: 0,
+      // acting: the head pose the voice throws, on top of everything else
+      act: v3(0, 0, 0), actV: v3(0, 0, 0), actT: v3(0, 0, 0), actAt: -9, sylAt: -9, accents: 0,
+      // the torso's own acting, in radians summed over the three spine bones:
+      // x pitch (negative leans in), y twist, z side lean; plus a bob
+      body: v3(0, 0, 0), bodyV: v3(0, 0, 0), bodyT: v3(0, 0, 0), bob: 0, bobV: 0
     };
   }
 
@@ -6065,8 +6115,14 @@
 
   function rnd(a, b) { return a + Math.random() * (b - a); }
 
+  // The mode owns the rig whenever it is on. A live camera no longer hands the
+  // avatar back to the tracker; it becomes the director (see `cueHead`).
   function fakeOn() {
-    return !!cfg.fake && now() - realAt > FAKE_LIVE_MS;
+    return !!cfg.fake;
+  }
+
+  function camLive() {
+    return now() - realAt <= FAKE_LIVE_MS;
   }
 
   // A critically damped spring toward `to`: no overshoot on a glance, and a
@@ -6119,8 +6175,34 @@
     fk.dt = dt;
     if (!fk.nextBlink) { fk.nextBlink = t + rnd(1, 3); fk.nextSmile = t + rnd(20, 45); }
 
+    // --- camera ----------------------------------------------------------
+    // The tracker writes head.x/y/z on every solve and this writes them back
+    // every frame, so anything that differs from what was last written is a
+    // fresh reading. A face unseen for longer than a blink hands the head to
+    // the generator; the springs carry over, so neither switch is a jump.
+    var F = tr.Face;
+    if (camLive() && F.head && F.detected !== false &&
+        (F.head.x !== fk.wrote.x || F.head.y !== fk.wrote.y || F.head.z !== fk.wrote.z) &&
+        isNum(F.head.x) && isNum(F.head.y) && isNum(F.head.z)) {
+      fk.raw.x = F.head.x; fk.raw.y = F.head.y; fk.raw.z = F.head.z;
+      fk.rawAt = t;
+    }
+    var wasCued = fk.cued;
+    fk.cued = camLive() && fk.rawAt >= 0 && t - fk.rawAt < 0.6;
+    if (fk.cued && !wasCued) { fk.smile = 0; fk.rf = null; }
+    if (!fk.cued && wasCued) fakeMode(t, 'camera');
+
     // --- voice ---------------------------------------------------------
+    // The microphone when there is one; with the camera on and no microphone,
+    // the tracked mouth's openness stands in - a rougher envelope, but the
+    // syllables are still there.
     var lvl = micLevel();
+    if (fakeVoiceFn) { try { lvl = clamp(num(fakeVoiceFn(t)), 0, 1); } catch (e) { fakeVoiceFn = null; } }
+    else if (fk.cued && mic.state !== 'active' && F.mouth) {
+      var mo = clamp((num(F.mouth.y) - 0.05) / 0.3, 0, 1);
+      fk.mouthLvl += (mo - fk.mouthLvl) * (dt ? 1 - Math.exp(-dt / 0.05) : 1);
+      lvl = fk.mouthLvl;
+    }
     fk.lvl = lvl;
     var tau = lvl > fk.env ? 0.03 : 0.16;
     fk.env += (lvl - fk.env) * (dt ? 1 - Math.exp(-dt / tau) : 1);
@@ -6134,28 +6216,37 @@
       fk.nodV += FAKE_DOWN * rnd(0.25, 0.55) * (0.4 + fk.env);
       if (Math.random() < 0.3) fk.rollV += rnd(-0.25, 0.25);
       fakeBeat(lvl);
+      fakeAccent(t, lvl);
+      // the torso dips into a stressed syllable, a little after the head
+      fk.bobV -= rnd(0.25, 0.6) * (0.3 + fk.env) * (0.3 + clamp(num(cfg.fakeStyle), 0, 1));
     } else if (fk.sylOpen && lvl < 0.09) fk.sylOpen = false;
     else if (fk.sylOpen && t - fk.vowelAt > rnd(0.16, 0.3)) fakePickVowel(t);
 
     // --- attention -------------------------------------------------------
+    // With the camera directing, where the head points is the person's own
+    // and only the hands are chosen here; the timers below are the blind
+    // generator's attention.
     if (fk.talk && !fk.wasTalk) {
-      fk.smile = 0; fakeMode(t, 'camera');
+      fk.smile = 0;
+      if (!fk.cued) fakeMode(t, 'camera');
       fk.unitTry = Math.max(fk.unitTry, t + rnd(0.2, 1.4));
     }
     if (!fk.talk && fk.wasTalk) {
       fk.quietAt = t;
       fk.retract = rnd(0.6, 1.9);
       // a closing smile after speaking, now and then
-      if (Math.random() < 0.3) { fk.smile = 1; fk.smileUntil = t + rnd(1, 2.2); }
+      if (!fk.cued && Math.random() < 0.3) { fk.smile = 1; fk.smileUntil = t + rnd(1, 2.2); }
     }
-    if (t > fk.modeUntil) {
+    if (fk.cued) {
+      fk.smile = 0;
+    } else if (t > fk.modeUntil) {
       if (fk.talk) fakeMode(t, Math.random() < 0.15 ? 'away' : 'camera');
       else {
         var r = Math.random();
         fakeMode(t, r < 0.5 ? 'screen' : r < 0.8 ? 'camera' : 'away');
       }
     }
-    if (!fk.talk && t > fk.nextSmile) {
+    if (!fk.cued && !fk.talk && t > fk.nextSmile) {
       fk.smile = 1; fk.smileUntil = t + rnd(1.2, 2.6); fk.nextSmile = t + rnd(25, 60);
     }
     if (fk.smile && (t > fk.smileUntil || fk.talk)) fk.smile = 0;
@@ -6163,13 +6254,39 @@
     // --- head ------------------------------------------------------------
     var s = fk.seed;
     var wa = fk.talk ? 1.4 : 1;
-    var wx = fbm(t * 0.33, s) * 0.025 * wa + fk.post.x;
-    var wy = fbm(t * 0.27, s + 3) * 0.05 * wa + fk.post.y;
-    var wz = fbm(t * 0.3, s + 5) * 0.03 * wa + fk.post.z;
+    var dr = fk.cued ? 0.4 : 1;   // a directed head drifts less between poses
+    var wx = fbm(t * 0.33, s) * 0.025 * wa * dr + fk.post.x;
+    var wy = fbm(t * 0.27, s + 3) * 0.05 * wa * dr + fk.post.y;
+    var wz = fbm(t * 0.3, s + 5) * 0.03 * wa * dr + fk.post.z;
     var o;
-    o = spring(fk.head.x, fk.vel.x, fk.look.x + wx, 14, dt); fk.head.x = o[0]; fk.vel.x = o[1];
-    o = spring(fk.head.y, fk.vel.y, fk.look.y + wy, 12, dt); fk.head.y = o[0]; fk.vel.y = o[1];
-    o = spring(fk.head.z, fk.vel.z, fk.look.z + wz, 10, dt); fk.head.z = o[0]; fk.vel.z = o[1];
+    // the acting layer: thrown poses that hold, then return in the silence
+    if (!fk.talk && t - fk.quietAt > 0.7 && (fk.actT.x || fk.actT.y || fk.actT.z)) {
+      fk.actT.x = fk.actT.y = fk.actT.z = 0;
+      // settle back, not to dead centre: people stay a little the way they ended
+      fk.bodyT.x *= 0.25; fk.bodyT.y *= 0.3; fk.bodyT.z *= 0.3;
+    }
+    var asty = clamp(num(cfg.fakeStyle), 0, 1);
+    var ak = 90 + 120 * asty, az = 0.75 - 0.35 * asty;
+    springZ(fk.act, fk.actV, 'x', fk.actT.x, ak, az, dt);
+    springZ(fk.act, fk.actV, 'y', fk.actT.y, ak * 0.9, az, dt);
+    springZ(fk.act, fk.actV, 'z', fk.actT.z, ak * 0.8, az, dt);
+    // the torso is heavier: softer spring, the same lively damping
+    springZ(fk.body, fk.bodyV, 'x', fk.bodyT.x, ak * 0.35, az + 0.1, dt);
+    springZ(fk.body, fk.bodyV, 'y', fk.bodyT.y, ak * 0.3, az + 0.1, dt);
+    springZ(fk.body, fk.bodyV, 'z', fk.bodyT.z, ak * 0.3, az + 0.1, dt);
+    if (dt) { fk.bobV += (-45 * fk.bob - 7 * fk.bobV) * dt; fk.bob += fk.bobV * dt; }
+    if (fk.cued) {
+      cueHead(t, dt);
+      var sty = clamp(num(cfg.fakeStyle), 0, 1);
+      var hk = 70 + 110 * sty, hz = 0.95 - 0.45 * sty;
+      springZ(fk.head, fk.vel, 'x', fk.look.x + wx, hk, hz, dt);
+      springZ(fk.head, fk.vel, 'y', fk.look.y + wy, hk * 0.85, hz, dt);
+      springZ(fk.head, fk.vel, 'z', fk.look.z + wz, hk * 0.7, hz, dt);
+    } else {
+      o = spring(fk.head.x, fk.vel.x, fk.look.x + wx, 14, dt); fk.head.x = o[0]; fk.vel.x = o[1];
+      o = spring(fk.head.y, fk.vel.y, fk.look.y + wy, 12, dt); fk.head.y = o[0]; fk.vel.y = o[1];
+      o = spring(fk.head.z, fk.vel.z, fk.look.z + wz, 10, dt); fk.head.z = o[0]; fk.vel.z = o[1];
+    }
     // nods and tilts are impulses into an underdamped spring - a beat, then rest
     if (dt) {
       fk.nodV += (-70 * fk.nod - 9 * fk.nodV) * dt; fk.nod += fk.nodV * dt;
@@ -6204,13 +6321,19 @@
     // --- write it where the tracker would have ---------------------------
     user.detected = true;
     tr.Pose.enable = true;
-    faceOcc = false;
-    var F = tr.Face;
     var g = headGain() || 1;
     if (!F.head) F.head = { x: 0, y: 0, z: 0, width: 0.3, height: 0.6, position: { x: 0.5, y: 0.5, z: 0 } };
-    F.head.x = (fk.head.x + fk.nod) / g;
-    F.head.y = fk.head.y / g;
-    F.head.z = (fk.head.z + fk.roll) / g;
+    // The neck rides on the torso, so a lean or twist the body throws would
+    // carry the face off the camera with it. Most of it is taken back at the
+    // neck: the body moves and the eyes stay on the viewer.
+    F.head.x = (fk.head.x + fk.nod + fk.act.x - 0.8 * (fk.body.x + fk.bob)) / g;
+    F.head.y = (fk.head.y + fk.act.y - 0.5 * fk.body.y) / g;
+    F.head.z = (fk.head.z + fk.roll + fk.act.z - 0.5 * fk.body.z) / g;
+    fk.wrote.x = F.head.x; fk.wrote.y = F.head.y; fk.wrote.z = F.head.z;
+    fakeBody(user, F, tr.Pose);
+    // Directed: eyes, mouth and brows are the camera's, untouched.
+    if (fk.cued) return;
+    faceOcc = false;
     if (!F.eye) F.eye = { l: 1, r: 1 };
     F.eye.l = F.eye.r = fk.eye;
     if (!F.mouth || !F.mouth.shape) F.mouth = { x: 0, y: 0, shape: { A: 0, E: 0, I: 0, O: 0, U: 0 } };
@@ -6219,7 +6342,13 @@
     F.brow = 0;
     if (!F.pupil) F.pupil = { x: 0, y: 0 };
     F.pupil.x = F.pupil.y = 0;
-    var P = tr.Pose;
+  }
+
+  // Torso and hips, in both the blind and the directed mode. The torso
+  // follows the head harder the more stylised the mode is set: the body
+  // going with every turn is most of what reads as animated rather than
+  // tracked.
+  function fakeBody(user, F, P) {
     // The bundle eases the hips' height with a lerp factor of `.5 + dt*4`,
     // which passes 2 once a frame takes more than ~0.4 s - a hidden tab, a
     // stalled machine - and from there every frame multiplies the error: the
@@ -6236,9 +6365,150 @@
     // foot-planted branch, which this does not pre-seed
     if (P.RightUpperLeg) P.RightUpperLeg.z = 0;
     if (P.LeftUpperLeg) P.LeftUpperLeg.z = 0;
-    if (P.Spine) { P.Spine.x = 0; P.Spine.y = fk.head.y * 0.3; P.Spine.z = fk.head.z * 0.4; }
+    var sty = clamp(num(cfg.fakeStyle), 0, 1);
+    if (P.Spine) {
+      P.Spine.x = 0;
+      // Spine.* are read through `leanGain()` (1 while this drives) on three
+      // bones each: z as is, y at a fifth. These are totals, split for that.
+      var twist = fk.head.y * (0.25 + 0.2 * sty) + fk.act.y * 0.4 + fk.body.y;
+      var lean = (fk.head.z + fk.roll * 0.5) * (0.25 + 0.15 * sty) + fk.act.z * 0.3 + fk.body.z;
+      P.Spine.y = twist / 0.6;
+      P.Spine.z = lean / 3;
+    }
     if (P.Hips && P.Hips.rotation) {
-      P.Hips.rotation.x = 0; P.Hips.rotation.y = fk.head.y * 0.15; P.Hips.rotation.z = 0;
+      P.Hips.rotation.x = 0;
+      P.Hips.rotation.y = (fk.head.y + fk.act.y + fk.body.y) * (0.1 + 0.1 * sty); P.Hips.rotation.z = 0;
+    }
+  }
+
+  // Semi-implicit spring with damping ratio `z` - under 1 it overshoots and
+  // settles, which is the snap into a held pose. Sub-stepped so a slow frame
+  // cannot blow up a stiff spring.
+  function springZ(p, v, key, to, k, z, dt) {
+    if (!dt) return;
+    var n = Math.max(1, Math.ceil(dt / (1 / 90))), h = dt / n, c = 2 * z * Math.sqrt(k);
+    for (var i = 0; i < n; i++) {
+      v[key] += (k * (to - p[key]) - c * v[key]) * h;
+      p[key] += v[key] * h;
+    }
+  }
+
+  // ------------------------------------------------- fake mode: acting
+  // Tracking, however clean, only ever moves the avatar as much as the person
+  // moved, and a person talking at a monitor barely moves. What makes a keyed
+  // facecam read as alive is that the head *performs* the speech: each phrase
+  // gets its own pose - thrown to one side, tilted, chin up or down - which
+  // lands with an overshoot, holds while the phrase runs and gives way to the
+  // next one. That is this layer. It rides on top of whatever the head is
+  // doing (generated or directed by the camera), so a person who does turn
+  // still leads, and in the silence it goes back to neutral.
+  //
+  // A new phrase - a syllable after a pause - always takes a new pose; inside
+  // a phrase a loud syllable sometimes does, never faster than an animator
+  // would hold one. The next pose prefers the other side, so it reads as a
+  // gesture and not as a lean that wanders.
+  function fakeAccent(t, lvl) {
+    var gap = t - fk.sylAt;
+    fk.sylAt = t;
+    if (t - fk.actAt < 0.45) return;
+    if (gap < 0.35 && Math.random() > 0.15 + 0.5 * lvl) return;
+    var sty = clamp(num(cfg.fakeStyle), 0, 1);
+    var amp = (0.4 + sty) * (0.6 + Math.min(1, fk.energy * 2 + lvl * 0.5)) * (fk.cued ? 0.7 : 1);
+    var side = fk.actT.y > 0.01 ? -1 : fk.actT.y < -0.01 ? 1 : (Math.random() < 0.5 ? -1 : 1);
+    if (Math.random() < 0.25) side = -side;
+    fk.actT.y = side * rnd(0.05, 0.17) * amp;
+    fk.actT.x = rnd(-0.08, 0.07) * amp;
+    fk.actT.z = (Math.random() < 0.6 ? side : -side) * rnd(0.03, 0.13) * amp;
+    // and the body with it: leaning in on the stressed ones, now and then
+    // sitting back, twisting toward the side the head went, tipping
+    var r = Math.random();
+    fk.bodyT.x = r < 0.55 ? -rnd(0.06, 0.26) * amp * (0.6 + lvl) : r < 0.8 ? rnd(0.02, 0.1) * amp : rnd(-0.04, 0.04);
+    fk.bodyT.y = side * rnd(0.06, 0.28) * amp;
+    fk.bodyT.z = (Math.random() < 0.5 ? side : -side) * rnd(0.02, 0.14) * amp;
+    fk.actAt = t;
+    fk.accents++;
+  }
+
+  // ---------------------------------------------- the camera as director
+  // A single webcam is a poor puppeteer and a decent witness: it cannot say
+  // where an arm is, and every angle it reports trembles, but it can say the
+  // head went left, dipped, came back. So nothing it measures is copied onto
+  // a bone. The head is read as a run of held poses: a move counts once it
+  // leaves a dead band around the pose being held and stays out of it for a
+  // few frames (or leaves it by a lot), and then the avatar snaps to the new
+  // pose - exaggerated, through an underdamped spring - and holds it. The
+  // tremble never gets past the band, a dropped frame changes nothing, and
+  // the motion reads keyed rather than tracked. Drift inside the band is
+  // taken up after a moment, so a pose cannot stay wrong.
+  //
+  // The centre is learned, slowly and only while the head is near it: a
+  // webcam beside the monitor makes "looking at my screen" a constant turn,
+  // and that turn is not something the avatar should be doing all stream.
+  //
+  // Arms, hands and torso stay the generator's; the turns feed it (a big
+  // snap while talking is a stroke, a look down is the laptop).
+  var CUE_BAND = { x: 0.05, y: 0.07, z: 0.05 };
+  var CUE_LIM = { x: 0.6, y: 0.9, z: 0.5 };
+
+  function cueHead(t, dt) {
+    var sty = clamp(num(cfg.fakeStyle), 0, 1);
+    var g = headGain() || 1;
+    var a = dt ? 1 - Math.exp(-dt / 0.07) : 1;
+    if (!fk.rf) {
+      fk.rf = v3(fk.raw.x, fk.raw.y, fk.raw.z);
+      if (!fk.ctr) fk.ctr = v3(fk.raw.x, fk.raw.y, fk.raw.z);
+      fk.hold = v3(fk.rf.x - fk.ctr.x, fk.rf.y - fk.ctr.y, fk.rf.z - fk.ctr.z);
+      fk.pend = fk.settle = 0;
+    }
+    var k, ratio = 0, d = {};
+    var bandScale = 0.3 + sty;
+    var ca = dt ? 1 - Math.exp(-dt / 8) : 0;
+    for (k in CUE_BAND) {
+      fk.rf[k] += (fk.raw[k] - fk.rf[k]) * a;
+      d[k] = fk.rf[k] - fk.ctr[k];
+      if (Math.abs(d[k]) < CUE_BAND[k] * 1.5) {
+        // moving the centre moves the held pose with it, or the creep would
+        // itself read as a move
+        var step = d[k] * ca;
+        fk.ctr[k] += step; d[k] -= step; fk.hold[k] -= step;
+      }
+      ratio = Math.max(ratio, Math.abs(d[k] - fk.hold[k]) / (CUE_BAND[k] * bandScale));
+    }
+    if (ratio > 1) {
+      fk.pend += dt;
+      if (fk.pend > 0.07 || ratio > 2.5) cueSnap(t, d, ratio);
+    } else {
+      fk.pend = 0;
+      if (ratio > 0.35) {
+        fk.settle += dt;
+        if (fk.settle > 1.1) { for (k in d) fk.hold[k] = d[k]; fk.settle = 0; }
+      } else fk.settle = 0;
+    }
+    var ex = 1 + 0.9 * sty;
+    for (k in CUE_LIM) fk.look[k] = clamp(fk.hold[k] * ex * g, -CUE_LIM[k], CUE_LIM[k]);
+    cueAttention(t);
+  }
+
+  function cueSnap(t, d, ratio) {
+    for (var k in d) fk.hold[k] = d[k];
+    fk.pend = fk.settle = 0;
+    fk.snaps++;
+    // a decided turn while talking is a stroke, and brings the hands up
+    if (fk.talk && ratio > 1.6) {
+      fakeBeat(Math.min(1, ratio / 4));
+      fk.unitTry = Math.min(fk.unitTry, t);
+    }
+  }
+
+  // Where the person is looking decides what idle hands do: down at the desk
+  // is the laptop, far aside is away, the rest is the camera.
+  function cueAttention(t) {
+    var g = headGain() || 1;
+    var down = fk.hold.x * g * FAKE_DOWN, side = Math.abs(fk.hold.y * g);
+    var m = down > 0.14 ? 'screen' : side > 0.25 ? 'away' : 'camera';
+    if (m !== fk.mode) {
+      fk.mode = m;
+      if (!fk.unit) fakeSilent(t);
     }
   }
 
@@ -6249,7 +6519,7 @@
     }
     // a live camera sets this itself; leaving it true would keep the stock rig
     // solving the last generated frame forever
-    if (now() - realAt > FAKE_LIVE_MS) user.detected = false;
+    if (!camLive()) user.detected = false;
     log('fake mode released');
   }
 
@@ -6281,7 +6551,7 @@
   // A two-bone IK puts the elbow on them, so the same numbers fit any
   // proportions and any bind pose.
   var FAKE_HOME = { laptop: v3(0.02, -0.5, 0.72), down: v3(0.1, -0.92, 0.12) };
-  var FAKE_GESTURES = { beat: 1, present: 0.8, shape: 0.5, point: 0.3, clasp: 0.35 };
+  var FAKE_GESTURES = { beat: 1, present: 0.8, shape: 0.5, point: 0.3, clasp: 0.35, shrug: 0.35 };
   // VRM binds in a T-pose with the palms facing the floor; the palm's local
   // normal is read off that, once per hand.
   var FAKE_BIND_PALM = v3(0, -1, 0);
@@ -6344,6 +6614,14 @@
         palm: rnd(-0.7, -0.25), flex: rnd(-0.15, 0), pole: rnd(0.3, 0.6), poleFwd: -0.1 };
       sp.to = sp.from;
       ph.dur = rnd(0.6, 1.3); ph.beat = 1.2;
+    } else if (type === 'shrug') {
+      // both hands out and up at chest height, palms to the ceiling - the
+      // "so what" that a bust shot actually shows
+      both = true;
+      sp = { from: v3(rnd(0.12, 0.2), rnd(-0.2, -0.1), rnd(0.5, 0.6)),
+        to: v3(rnd(0.26, 0.4), rnd(-0.08, 0.04), rnd(0.42, 0.55)),
+        palm: rnd(0.75, 1), flex: rnd(-0.35, -0.15), pole: rnd(0.8, 1.1), poleFwd: -0.3 };
+      ph.dur = rnd(0.7, 1.4); ph.beat = 0.4;
     } else {
       both = true;
       base = v3(-fk.half + rnd(0.15, 0.2), rnd(-0.38, -0.26), rnd(0.56, 0.64));
@@ -6352,6 +6630,13 @@
       ph.dur = rnd(2, 5); ph.beat = 0.35;
     }
     sp.lag = 0;
+    // A bust shot crops at the chest: the more stylised, the higher the
+    // gestures carry, so they are in the picture rather than under it.
+    var lift = clamp(num(cfg.fakeStyle), 0, 1) * rnd(0.06, 0.16);
+    if (type !== 'clasp') {
+      sp.from = vadd(sp.from, v3(0, lift, -lift * 0.3));
+      sp.to = vadd(sp.to, v3(0, lift, -lift * 0.3));
+    }
     // now and then the hand stays where the stroke left it for a moment
     ph.hold = Math.random() < 0.3 ? rnd(0.3, 1.2) : 0;
     if (both) {
@@ -6643,6 +6928,9 @@
   function fakeInfo() {
     return {
       enabled: !!cfg.fake, driving: fakeOwned, mode: fk.mode, talking: fk.talk,
+      directed: fk.cued, style: cfg.fakeStyle, snaps: fk.snaps, accents: fk.accents,
+      hold: { x: +fk.hold.x.toFixed(3), y: +fk.hold.y.toFixed(3), z: +fk.hold.z.toFixed(3) },
+      centre: fk.ctr ? { x: +fk.ctr.x.toFixed(3), y: +fk.ctr.y.toFixed(3), z: +fk.ctr.z.toFixed(3) } : null,
       level: +fk.lvl.toFixed(3), env: +fk.env.toFixed(3), vowel: fk.vowel,
       smile: fk.smile, typing: +fk.typing.toFixed(2), mic: mic.state,
       energy: +fk.energy.toFixed(3), gesture: fk.unit && fk.phrase ? fk.phrase.type : null,
@@ -7537,16 +7825,16 @@
 
   var PT = {
     'Fake mode': 'Modo fake',
-    'Fake mode (no camera)': 'Modo fake (sem câmera)',
+    'Exaggeration': 'Exagero',
     'Arms': 'Braços',
     'On the laptop': 'No notebook',
     'Down at the sides': 'Abaixados',
     'Fake mode is on': 'Modo fake ligado',
-    'fake.calBlocked': 'As calibrações leem a câmera. Ligue a câmera ou desligue o modo fake para calibrar.',
-    'note.fake': 'Sem webcam: o avatar se anima sozinho - olha a tela, digita, pisca, acena com a cabeça ao falar e olha para a câmera enquanto você fala. A boca segue o microfone; com sons gravados em Calibrar bocas, a textura segue o som. Bem mais leve: nada de rastreio roda. Ligar a câmera devolve o avatar ao rastreio real.',
+    'fake.calBlocked': 'As calibrações precisam do rastreio real. Desligue o modo fake para calibrar.',
+    'note.fake': 'O avatar se anima sozinho: braços, mãos e tronco são gerados - gestos no ritmo da fala, digitação, mouse, posturas. Com a webcam ligada, ela vira a diretora: sorriso, olhos, sobrancelhas e expressões são os seus (a fala da boca vem sempre do microfone), e a cabeça vira poses seguradas e exageradas - você vira, ele vira mais e segura, o tremor do rastreio não passa. O corpo não é rastreado, então fica bem mais leve. Sem webcam, a cabeça também é gerada e a boca segue o microfone; com sons gravados em Calibrar bocas, a textura segue o som. Exagero: 0% segue a câmera só filtrando o tremor; 100% são poses largas com estalo.',
     'fake.off': 'Desligado.',
     'fake.on': 'Ligado, com o microfone movendo a boca.',
-    'fake.noMic': 'Ligado, mas sem microfone a boca fica fechada. Ative o microfone abaixo (o navegador pede permissão a cada sessão).',
+    'fake.noMic': 'Ligado, sem microfone: com a webcam a boca e o ritmo dos gestos seguem o seu rosto; sem webcam a boca fica fechada. Ative o microfone abaixo (o navegador pede permissão a cada sessão).',
     'Microphone': 'Microfone',
     'System default': 'Padrão do sistema',
     'Saved microphone (unavailable)': 'Microfone salvo (indisponível)',
@@ -7555,6 +7843,7 @@
     'Speech from microphone': 'Fala pelo microfone',
     'mic.mode.assist': 'A câmera escolhe as bocas e o sorriso; o áudio reforça a fala. Ative o microfone para liberar os nomes dos dispositivos.',
     'mic.mode.speech': 'O microfone controla a fala; a câmera mantém sorriso, olhos e sobrancelhas. Sem microfone ativo, a boca volta à câmera.',
+    'mic.mode.fake': 'No modo fake a fala sempre vem do microfone.',
     'mic.cal.needed': 'Para variar as texturas, ative o microfone e use Calibrar bocas abaixo: fale o som de cada boca em voz alta. Até gravar os sons, a fala usa só a boca aberta.',
     'mic.cal.ready': 'Sons das bocas calibrados: a textura segue o som mais parecido. Use o mesmo microfone e posição da gravação; ao trocar, calibre novamente.',
     'mic.cal.saved': 'Sons das bocas gravados para o microfone.',
@@ -7987,11 +8276,11 @@
   };
 
   var EN = {
-    'note.fake': 'No webcam: the avatar animates itself - glances at the screen, types, blinks, nods along while speaking and looks at the camera while you talk. The mouth follows the microphone; with sounds recorded in Calibrate mouths, the texture follows the sound. Much lighter: no tracking runs at all. Turning the camera on hands the avatar back to real tracking.',
-    'fake.calBlocked': 'Calibrations read the camera. Turn the camera on or switch fake mode off to calibrate.',
+    'note.fake': 'The avatar animates itself: arms, hands and torso are generated - gestures on the rhythm of your speech, typing, the mouse, posture shifts. With the webcam on it becomes the director: smile, eyes, brows and expressions are yours (speech on the mouth always comes from the microphone), and the head becomes held, exaggerated poses - you turn, it turns further and holds, and tracking tremble never gets through. The body is not tracked, so it is much lighter. Without a webcam the head is generated too and the mouth follows the microphone; with sounds recorded in Calibrate mouths, the texture follows the sound. Exaggeration: 0% follows the camera with only the tremble filtered; 100% is wide poses that snap.',
+    'fake.calBlocked': 'Calibrations need real tracking. Switch fake mode off to calibrate.',
     'fake.off': 'Off.',
     'fake.on': 'On, with the microphone moving the mouth.',
-    'fake.noMic': 'On, but with no microphone the mouth stays shut. Enable the microphone below (the browser asks once per session).',
+    'fake.noMic': 'On, no microphone: with the webcam the mouth and the gesture rhythm follow your face; without it the mouth stays shut. Enable the microphone below (the browser asks once per session).',
     'Microphone': 'Microphone',
     'System default': 'System default',
     'Saved microphone (unavailable)': 'Saved microphone (unavailable)',
@@ -8000,6 +8289,7 @@
     'Speech from microphone': 'Speech from microphone',
     'mic.mode.assist': 'The camera chooses vowels and smiles; audio reinforces speech. Enable the microphone to reveal device names.',
     'mic.mode.speech': 'The microphone controls speech; the camera keeps smiles, eyes and brows. Without an active microphone, mouth control returns to the camera.',
+    'mic.mode.fake': 'In fake mode speech always comes from the microphone.',
     'mic.cal.needed': 'To vary textures, enable the microphone and use Calibrate mouths below: voice each mouth out loud. Until sounds are recorded, speech uses only the open mouth.',
     'mic.cal.ready': 'Mouth sounds calibrated: the texture follows the closest recorded sound. Use the same microphone and position; recalibrate after switching.',
     'mic.cal.saved': 'Mouth sounds recorded for the microphone.',
@@ -8619,7 +8909,9 @@
     // toggle then needs no rebuild. A legacy-fallen instance cannot skip
     // anything - its graph is one piece - so that machine tracks the body
     // either way.
-    var pose = (cfg.bodyTrack && tasks.pose) ? tasks.pose.detectForVideo(img, t) : null;
+    // Fake mode generates the whole body, so neither detector earns its cost
+    // there - the camera only directs the head.
+    var pose = (cfg.bodyTrack && !fakeOwned && tasks.pose) ? tasks.pose.detectForVideo(img, t) : null;
     var pImg = pose && pose.landmarks && pose.landmarks[0];
     var pWorld = pose && pose.worldLandmarks && pose.worldLandmarks[0];
     if (pImg) {
@@ -8637,7 +8929,7 @@
     var face = tasks.face.detectForVideo(img, t);
     var fl = face && face.faceLandmarks && face.faceLandmarks[0];
     if (fl) res.faceLandmarks = fl;
-    var hand = tasks.hand.detectForVideo(img, t);
+    var hand = fakeOwned ? null : tasks.hand.detectForVideo(img, t);
     if (hand && hand.landmarks && hand.landmarks.length) {
       var sides = tvAssignHands(hand, pImg);
       if (sides.l) res.leftHandLandmarks = sides.l;
@@ -9751,9 +10043,11 @@
     var fmNote = el('div', STG, T('note.fake'));
     fmNote.style.cssText = 'width:100%;opacity:.5;font-size:12px;margin:0 0 4px;text-align:left';
     fm.appendChild(fmNote);
-    addToggle(fm, 'fake', T('Fake mode (no camera)'), STG);
+    addToggle(fm, 'fake', T('Fake mode'), STG);
     addSelect(fm, 'fakeArms', T('Arms'), ['laptop', 'down'],
       [T('On the laptop'), T('Down at the sides')], STG);
+    addRange(fm, 'fakeStyle', T('Exaggeration'), 0, 1, 0.05,
+      function (v) { return Math.round(v * 100) + '%'; }, STG);
     fakeNote = el('div', STG, '');
     fakeNote.style.cssText = 'width:100%;font-size:12px;line-height:1.5;text-align:left;margin-top:8px';
     fakeNote.setAttribute('role', 'status');
@@ -10003,7 +10297,7 @@
       micDeviceValues.map(function () { return ''; }), STG);
     paintMicDevices();
     refreshMicDevices();
-    addSelect(audio, 'micMode', T('Mouth control'), ['assist', 'speech'],
+    micModeSel = addSelect(audio, 'micMode', T('Mouth control'), ['assist', 'speech'],
       [T('Camera with microphone assist'), T('Speech from microphone')], STG);
     micModeNote = el('div', STG, '');
     micModeNote.style.cssText = 'width:100%;font-size:12px;line-height:1.5;text-align:left;margin-bottom:12px';
@@ -11175,7 +11469,7 @@
     // the old button and the new one would never change.
     calEl = calMotionEl = calMouthEl = calBlinkEl = null;
     readoutEl = eyeReadoutEl = importNoteEl = voiceNoteEl = micButton = micNote = null;
-    micSelect = micModeNote = null;
+    micSelect = micModeNote = micModeSel = null;
     calBtn = calMotionBtn = calMouthBtn = calBlinkBtn = null;
     calCancelBtn = calMotionCancelBtn = calMouthCancelBtn = calBlinkCancelBtn = null;
     bgCard = null;
@@ -12068,15 +12362,27 @@
         noteFaceBox(rig);
         // A generated face is not a reading: never record it, never let the
         // learned brow rest adopt it.
-        if (fakeOwned) {
+        if (fakeOwned && !fk.cued) {
           driveBlink(vrm, rig);
           fakeFace(vrm);
           return;
         }
-        sampleCalibration(rawBrow, rawSmile, rig);
-        driveBlink(vrm, rig);
-        driveVisemes(vrm, rig);
-        driveEmotions(vrm, rig, rawBrow, rawSmile);
+        // Directed: the face is the camera's, but the head on `rig` is the
+        // held, exaggerated one. The brow's pose correction is learned per
+        // head angle and must see the angle the mesh was read at.
+        var hd = fakeOwned && rig && rig.head, hx, hy, hz;
+        if (hd) {
+          hx = hd.x; hy = hd.y; hz = hd.z;
+          hd.x = fk.raw.x; hd.y = fk.raw.y; hd.z = fk.raw.z;
+        }
+        try {
+          sampleCalibration(rawBrow, rawSmile, rig);
+          driveBlink(vrm, rig);
+          driveVisemes(vrm, rig);
+          driveEmotions(vrm, rig, rawBrow, rawSmile);
+        } finally {
+          if (hd) { hd.x = hx; hd.y = hy; hd.z = hz; }
+        }
       } catch (e) { log('face hook failed', e); }
     },
 
@@ -12101,6 +12407,7 @@
     breath: breath,
     idle: idle,
     fake: fakeInfo,
+    fakeVoice: function (fn) { fakeVoiceFn = typeof fn === 'function' ? fn : null; },
 
     pose: pose,
     hands: hands,

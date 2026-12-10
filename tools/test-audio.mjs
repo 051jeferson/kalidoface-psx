@@ -88,6 +88,13 @@ assert.equal(Object.values(values).filter(v => v > 0).length, 0,
   'silence closes speech vowels even when the camera mouth is open');
 amplitude = 0.1;
 r.cfg.micMode = 'assist';
+// Fake mode takes speech from the microphone whatever the select says.
+r.cfg.fake = true;
+for (const k in values) values[k] = 0;
+time += 50;
+r.driveVisemes(vrm, rig);
+assert.ok(values.a > 0.5, 'fake mode speaks from the microphone even in assist mode');
+r.cfg.fake = false;
 r.setOccluded(true); time += 50;
 r.driveVisemes(vrm, rig);
 assert.ok(values.a > 0.5, 'audio animates an occluded mouth');

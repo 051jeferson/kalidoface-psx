@@ -91,11 +91,33 @@ the upstream sample avatars and some gallery images still use remote URLs.
 
 ## What the PSX layer does
 
-### Fake mode (no camera)
+### Fake mode
 
-Settings → **Fake mode → Fake mode (no camera)**. For when there is no webcam,
-or the machine cannot afford tracking: nothing is tracked at all, the avatar
-animates itself and the microphone is the mouth.
+Settings → **Fake mode**. The avatar animates itself: arms, hands and torso are
+always generated, never tracked. What the webcam does depends on whether it is
+on:
+
+- **Webcam on - the camera directs.** Smile, eyes, brows and expressions are
+  your tracked face; speech on the mouth always comes from the microphone
+  (the *Mouth control* select is locked to it while the mode is on - the
+  camera's mouth as the speech signal read worst of every combination). The head is not copied: it is read as a
+  run of *held poses*. A move counts once it leaves a small dead band and stays
+  out of it, and then the avatar snaps to the new pose - wider than you made
+  it, through a spring that overshoots and settles - and holds it. Tracking
+  tremble never gets through and a dropped frame changes nothing, so it reads
+  keyed rather than tracked. Your "looking at my screen" angle is learned as
+  the centre, so a webcam beside the monitor does not leave the avatar turned
+  all stream. The torso follows each turn, a decided turn while talking is a
+  gesture stroke, and looking down at the desk puts the hands on the laptop.
+  The body and hand detectors do not run. On top of that the avatar **acts the
+  speech**: each phrase throws the head and the whole torso into a new pose -
+  leaning in on the stressed ones, twisting, tipping - that lands, holds and
+  gives way to the next, and the torso dips on stressed syllables. This runs
+  with or without the webcam. **Exaggeration** sets how cartoon it is: 0% follows the camera with only the tremble filtered, 100% is wide poses
+  that snap. Without a microphone the tracked mouth's openness sets the gesture
+  rhythm.
+- **Webcam off - everything is generated.** Nothing is tracked at all and the
+  microphone is the mouth:
 
 - **While silent** it moves between looking down at the laptop screen (with
   bursts of typing), looking at the camera and short glances aside, with a
@@ -123,9 +145,10 @@ animates itself and the microphone is the mouth.
 
 Switching it on is the click that opens the microphone. The microphone is still
 session-only, so after a reload the card's **Enable microphone** button has to
-be pressed once. Turning the camera on hands the avatar back to real tracking
-without touching the toggle; turning it off returns to the fake. Calibration
-wizards refuse to run while fake mode is driving. `PSX.fake()` in the console
+be pressed once. Turning the camera on or off switches between the two
+behaviours above without touching the toggle; a face lost for more than a
+moment hands the head back to the generator. Calibration wizards refuse to run
+while fake mode is on - they need real tracking. `PSX.fake()` in the console
 shows the mode, voice level and chosen vowel.
 
 ### Optional microphone assist

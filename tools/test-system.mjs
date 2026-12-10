@@ -68,6 +68,67 @@ assert.equal(r.cfg.armIK, true, 'a bad tracking packet must not disable the reta
   assert.equal(user.tracking.Pose.enable, false, 'and restores the pose flag it borrowed');
 }
 
+// Fake mode with the camera on: the tracked head directs, it does not puppet.
+// Tremble inside the band never reaches the avatar, a decided turn snaps to
+// a wider pose and holds, and neither the body nor the hand detector runs.
+{
+  let clock = 1000;
+  const f = runtime({ fake: true, fakeStyle: 0.6, headGain: 1 },
+    { window: { performance: { now: () => clock } } });
+  const user = {
+    detected: true,
+    model: null,
+    tracking: {
+      Face: { detected: true, eye: { l: 1, r: 1 }, mouth: { x: 0, y: 0, shape: { A: 0, E: 0, I: 0, O: 0, U: 0 } },
+        head: { x: 0, y: 0, z: 0 }, brow: 0, pupil: { x: 0, y: 0 } },
+      Pose: { enable: false, Spine: { x: 0, y: 0, z: 0 }, Hips: { rotation: { x: 0, y: 0, z: 0 } } }
+    }
+  };
+  const H = user.tracking.Face.head;
+  const run = (secs, y) => {
+    const ys = [];
+    for (let i = 0; i < secs * 30; i++) {
+      clock += 33;
+      f.psx.frameGate({ currentTime: clock / 1000 }, 0);
+      H.x = 0.01 * Math.sin(i * 2.1); H.y = y + 0.015 * Math.sin(i * 1.7); H.z = 0;
+      f.psx.idle(user, 'user');
+      ys.push(H.y);
+    }
+    return ys;
+  };
+  run(2, 0);
+  assert.equal(f.psx.fake().directed, true, 'a live camera directs the fake head');
+  const still = run(2, 0);
+  const spread = Math.max(...still) - Math.min(...still);
+  assert.ok(spread < 0.02, `tremble inside the band does not reach the avatar (${spread})`);
+  const turned = run(1.5, 0.3);
+  const end = turned[turned.length - 1];
+  assert.ok(end > 0.33, `a decided turn lands wider than it was made (${end})`);
+  assert.ok(f.psx.fake().snaps >= 1, 'the turn was taken as a snap');
+  assert.equal(user.tracking.Face.eye.l, 1, 'the tracked eyes are left alone');
+  // Talking with a still head still performs: phrases throw the head into
+  // new poses (the mouth stands in for the microphone here).
+  const M = user.tracking.Face.mouth;
+  const talking = [];
+  for (let i = 0; i < 120; i++) {
+    clock += 33;
+    f.psx.frameGate({ currentTime: clock / 1000 }, 0);
+    H.x = 0; H.y = 0.3; H.z = 0;
+    // syllables at ~4 Hz, a pause every second and a half
+    M.y = (i % 45) < 30 && (i % 8) < 4 ? 0.5 : 0;
+    f.psx.idle(user, 'user');
+    talking.push(H.y);
+  }
+  assert.ok(f.psx.fake().accents >= 2, `speech throws accent poses (${f.psx.fake().accents})`);
+  const tSpread = Math.max(...talking) - Math.min(...talking);
+  assert.ok(tSpread > 0.05, `a still head performs while talking (${tSpread})`);
+  M.y = 0;
+  clock += 2000;
+  f.psx.idle(user, 'user');
+  assert.equal(f.psx.fake().directed, false, 'with the camera gone the head is generated again');
+  assert.equal(user.detected, true, 'and the avatar stays driven');
+}
+
 const html = fs.readFileSync(new URL('../docs/index.html', import.meta.url), 'utf8');
 const stubSource = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)]
   .map(m => m[1]).find(s => s.includes('window.PSX ='));
