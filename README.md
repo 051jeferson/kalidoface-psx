@@ -110,12 +110,19 @@ on:
   all stream. The torso follows each turn, a decided turn while talking is a
   gesture stroke, and looking down at the desk puts the hands on the laptop.
   The body and hand detectors do not run. On top of that the avatar **acts the
-  speech**: each phrase throws the head and the whole torso into a new pose -
-  leaning in on the stressed ones, twisting, tipping - that lands, holds and
-  gives way to the next, and the torso dips on stressed syllables. This runs
+  speech** the way hand-keyed facecams do: the head points somewhere new on
+  each phrase - turned aside, tipped, chin down into a point, chin up - lands,
+  holds still about a second and gives way to the next, while the body stays
+  nearly put and only leans in on a point. A laugh (a run of loud syllables)
+  throws the head back and shakes the shoulders. This runs
   with or without the webcam. **Exaggeration** sets how cartoon it is: 0% follows the camera with only the tremble filtered, 100% is wide poses
   that snap. Without a microphone the tracked mouth's openness sets the gesture
   rhythm.
+- **3D desk.** In fake mode a low-poly desk, laptop, mouse and chair stand in
+  front of the avatar, with the PS1 lighting baked in, and the hands type on
+  the laptop's keys and move the mouse instead of hovering over a picture -
+  so they stay put while the body acts. The front image is hidden while it
+  shows. *3D desk* in the card turns it off.
 - **Webcam off - everything is generated.** Nothing is tracked at all and the
   microphone is the mouth:
 

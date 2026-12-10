@@ -129,6 +129,38 @@ assert.equal(r.cfg.armIK, true, 'a bad tracking packet must not disable the reta
   assert.equal(user.detected, true, 'and the avatar stays driven');
 }
 
+// Fake mode's acting: ordinary speech throws head poses but never the big
+// reaction; a run of loud syllables - a laugh - does, and the head leads it.
+{
+  let clock = 1000;
+  const f = runtime({ fake: true, fakeStyle: 0.6, headGain: 1 },
+    { window: { performance: { now: () => clock } } });
+  const user = {
+    detected: false,
+    model: null,
+    tracking: {
+      Face: { detected: false, eye: { l: 1, r: 1 }, mouth: { x: 0, y: 0, shape: { A: 0, E: 0, I: 0, O: 0, U: 0 } },
+        head: { x: 0, y: 0, z: 0 }, brow: 0, pupil: { x: 0, y: 0 } },
+      Pose: { enable: false, Spine: { x: 0, y: 0, z: 0 }, Hips: { rotation: { x: 0, y: 0, z: 0 } } }
+    }
+  };
+  let voice = () => 0;
+  f.psx.fakeVoice(t => voice(t));
+  const run = (secs) => {
+    for (let i = 0; i < secs * 30; i++) { clock += 33; f.psx.idle(user, 'user'); }
+  };
+  // ~4 syllables a second at an even level, a breath every two seconds
+  voice = t => ((t % 2) < 1.6 && (t * 4) % 1 < 0.55 ? 0.6 : 0.02);
+  run(12);
+  const talk = f.psx.fake();
+  assert.ok(talk.accents >= 8, `speech throws head poses (${talk.accents})`);
+  assert.equal(talk.bursts, 0, 'even speech is not taken for a laugh');
+  voice = t => ((t * 5) % 1 < 0.5 ? 0.95 : 0.02);
+  run(2);
+  assert.ok(f.psx.fake().bursts >= 1, 'a run of loud syllables is a laugh');
+  f.psx.fakeVoice(null);
+}
+
 const html = fs.readFileSync(new URL('../docs/index.html', import.meta.url), 'utf8');
 const stubSource = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)]
   .map(m => m[1]).find(s => s.includes('window.PSX ='));

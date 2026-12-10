@@ -242,6 +242,8 @@
     // How cartoon the directed head is: 0 follows the camera with only the
     // tremble filtered, 1 snaps into wide, held, overshooting poses.
     fakeStyle: 0.6,
+    // the 3D desk (desk, laptop, mouse, chair) under fake mode's hands
+    fakeDesk: true,
     // Aim the arm at the hand the camera saw instead of replaying Kalidokit's
     // solved angles. Not a panel control - it is the rig, and the one thing
     // that turns it off is a model whose arm it cannot drive, which it works
@@ -6074,6 +6076,7 @@
       // gestures: a unit is one stretch of gesturing (hands up, a run of
       // phrases, hands down); a phrase is one gesture inside it
       arms: { Right: fakeArmState(), Left: fakeArmState() },
+      deskA: { Right: null, Left: null },
       dom: Math.random() < 0.75 ? 'Right' : 'Left',
       unit: null, phrase: null, recent: [], restUntil: 0, unitTry: 0, retract: 1,
       energy: 0, silent: { type: 'rest', until: 0, side: 'Right' }, half: 0.32,
@@ -6086,6 +6089,7 @@
       wrote: { x: NaN, y: NaN, z: NaN }, mouthLvl: 0,
       // acting: the head pose the voice throws, on top of everything else
       act: v3(0, 0, 0), actV: v3(0, 0, 0), actT: v3(0, 0, 0), actAt: -9, sylAt: -9, accents: 0,
+      actKind: '', loud: 0.35, burstAt: -9, laughUntil: 0, bursts: 0, peaks: [],
       // the torso's own acting, in radians summed over the three spine bones:
       // x pitch (negative leans in), y twist, z side lean; plus a bob
       body: v3(0, 0, 0), bodyV: v3(0, 0, 0), bodyT: v3(0, 0, 0), bob: 0, bobV: 0
@@ -6213,10 +6217,12 @@
     if (!fk.sylOpen && lvl > 0.16) {
       fk.sylOpen = true;
       fakePickVowel(t);
-      fk.nodV += FAKE_DOWN * rnd(0.25, 0.55) * (0.4 + fk.env);
-      if (Math.random() < 0.3) fk.rollV += rnd(-0.25, 0.25);
+      fk.nodV += FAKE_DOWN * rnd(0.18, 0.4) * (0.4 + fk.env);
+      if (Math.random() < 0.3) fk.rollV += rnd(-0.2, 0.2);
       fakeBeat(lvl);
       fakeAccent(t, lvl);
+      // inside a laugh every syllable shakes the shoulders and tips the head
+      if (t < fk.laughUntil) { fk.bobV += rnd(0.6, 1.1); fk.actV.x -= FAKE_DOWN * rnd(0.3, 0.6); }
       // the torso dips into a stressed syllable, a little after the head
       fk.bobV -= rnd(0.25, 0.6) * (0.3 + fk.env) * (0.3 + clamp(num(cfg.fakeStyle), 0, 1));
     } else if (fk.sylOpen && lvl < 0.09) fk.sylOpen = false;
@@ -6253,7 +6259,9 @@
 
     // --- head ------------------------------------------------------------
     var s = fk.seed;
-    var wa = fk.talk ? 1.4 : 1;
+    // A held pose is held: the references sit dead still between their
+    // snaps, so the wander is smaller while talking, not larger.
+    var wa = fk.talk ? 0.6 : 1;
     var dr = fk.cued ? 0.4 : 1;   // a directed head drifts less between poses
     var wx = fbm(t * 0.33, s) * 0.025 * wa * dr + fk.post.x;
     var wy = fbm(t * 0.27, s + 3) * 0.05 * wa * dr + fk.post.y;
@@ -6331,6 +6339,7 @@
     F.head.z = (fk.head.z + fk.roll + fk.act.z - 0.5 * fk.body.z) / g;
     fk.wrote.x = F.head.x; fk.wrote.y = F.head.y; fk.wrote.z = F.head.z;
     fakeBody(user, F, tr.Pose);
+    deskSync(user.model);
     // Directed: eyes, mouth and brows are the camera's, untouched.
     if (fk.cued) return;
     faceOcc = false;
@@ -6370,8 +6379,8 @@
       P.Spine.x = 0;
       // Spine.* are read through `leanGain()` (1 while this drives) on three
       // bones each: z as is, y at a fifth. These are totals, split for that.
-      var twist = fk.head.y * (0.25 + 0.2 * sty) + fk.act.y * 0.4 + fk.body.y;
-      var lean = (fk.head.z + fk.roll * 0.5) * (0.25 + 0.15 * sty) + fk.act.z * 0.3 + fk.body.z;
+      var twist = fk.head.y * (0.25 + 0.2 * sty) + fk.act.y * 0.12 + fk.body.y;
+      var lean = (fk.head.z + fk.roll * 0.5) * (0.25 + 0.15 * sty) + fk.act.z * 0.1 + fk.body.z;
       P.Spine.y = twist / 0.6;
       P.Spine.z = lean / 3;
     }
@@ -6407,24 +6416,66 @@
   // a phrase a loud syllable sometimes does, never faster than an animator
   // would hold one. The next pose prefers the other side, so it reads as a
   // gesture and not as a lean that wanders.
+  // Measured against two hand-keyed facecams (README, "Fake mode"): the
+  // head does the acting and the body stays nearly put - it points
+  // somewhere (turned aside, chin down into a point, head tipped, chin up)
+  // and holds there, ~0.9 s a pose, changing on phrase onsets. A torso that
+  // sways under a face held frontal reads as swaying, not as acting, so the
+  // body only leans in on a point and sits back on a laugh.
+  var ACT_KINDS = { front: 1, turn: 0.8, tilt: 0.7, down: 0.55, up: 0.35 };
+
+  function pickAct() {
+    var sum = 0, k, r;
+    for (k in ACT_KINDS) sum += ACT_KINDS[k] * (k === fk.actKind ? 0.3 : 1);
+    r = Math.random() * sum;
+    for (k in ACT_KINDS) {
+      r -= ACT_KINDS[k] * (k === fk.actKind ? 0.3 : 1);
+      if (r <= 0) return k;
+    }
+    return 'front';
+  }
+
   function fakeAccent(t, lvl) {
     var gap = t - fk.sylAt;
     fk.sylAt = t;
-    if (t - fk.actAt < 0.45) return;
-    if (gap < 0.35 && Math.random() > 0.15 + 0.5 * lvl) return;
+    // A laugh or an outburst is a run of syllables well over how loud this
+    // person talks - one loud word is only a stressed word.
+    var pk = fk.peaks;
+    if (lvl > Math.max(0.6, fk.loud + 0.25)) pk.push(t);
+    while (pk.length && t - pk[0] > 1.2) pk.shift();
+    var burst = pk.length >= 3 && t - fk.burstAt > 5;
+    if (burst) pk.length = 0;
+    fk.loud += (lvl - fk.loud) * 0.08;
+    if (!burst && t - fk.actAt < 0.4) return;
+    if (!burst && gap < 0.35 && Math.random() > 0.25 + 0.5 * lvl) return;
     var sty = clamp(num(cfg.fakeStyle), 0, 1);
     var amp = (0.4 + sty) * (0.6 + Math.min(1, fk.energy * 2 + lvl * 0.5)) * (fk.cued ? 0.7 : 1);
     var side = fk.actT.y > 0.01 ? -1 : fk.actT.y < -0.01 ? 1 : (Math.random() < 0.5 ? -1 : 1);
     if (Math.random() < 0.25) side = -side;
-    fk.actT.y = side * rnd(0.05, 0.17) * amp;
-    fk.actT.x = rnd(-0.08, 0.07) * amp;
-    fk.actT.z = (Math.random() < 0.6 ? side : -side) * rnd(0.03, 0.13) * amp;
-    // and the body with it: leaning in on the stressed ones, now and then
-    // sitting back, twisting toward the side the head went, tipping
+    var tip = Math.random() < 0.65 ? side : -side;
+    var kind = burst ? 'burst' : pickAct();
+    var x = rnd(-0.04, 0.05), y = side * rnd(0.03, 0.1), z = tip * rnd(0.04, 0.12);
+    if (kind === 'turn') { y = side * rnd(0.18, 0.34); z = tip * rnd(0, 0.08); }
+    else if (kind === 'tilt') { y = side * rnd(0, 0.08); z = tip * rnd(0.12, 0.24); }
+    else if (kind === 'down') { x = FAKE_DOWN * rnd(0.1, 0.2); y = side * rnd(0, 0.1); z = tip * rnd(0, 0.08); }
+    else if (kind === 'up') { x = -FAKE_DOWN * rnd(0.07, 0.15); y = side * rnd(0.04, 0.14); }
+    else if (kind === 'burst') {
+      // a laugh: chin up and back, tipped, and the shoulders go with it
+      x = -FAKE_DOWN * rnd(0.16, 0.26); y = side * rnd(0, 0.12); z = tip * rnd(0.08, 0.2);
+      fk.laughUntil = t + rnd(0.8, 1.6);
+      fk.burstAt = t; fk.bursts++;
+    }
+    fk.actT.x = x * amp; fk.actT.y = y * amp; fk.actT.z = z * amp;
+    // The body leans in on a point and sits back on a laugh; otherwise it
+    // goes most of the way back to neutral and follows the head a little.
     var r = Math.random();
-    fk.bodyT.x = r < 0.55 ? -rnd(0.06, 0.26) * amp * (0.6 + lvl) : r < 0.8 ? rnd(0.02, 0.1) * amp : rnd(-0.04, 0.04);
-    fk.bodyT.y = side * rnd(0.06, 0.28) * amp;
-    fk.bodyT.z = (Math.random() < 0.5 ? side : -side) * rnd(0.02, 0.14) * amp;
+    if (kind === 'burst') fk.bodyT.x = rnd(0.12, 0.24) * amp;
+    else if (kind === 'down' || r < 0.22) fk.bodyT.x = -rnd(0.1, 0.24) * amp * (0.6 + lvl);
+    else if (r < 0.35) fk.bodyT.x = rnd(0.03, 0.1) * amp;
+    else fk.bodyT.x *= 0.4;
+    fk.bodyT.y = fk.actT.y * 0.35;
+    fk.bodyT.z = fk.actT.z * 0.25;
+    fk.actKind = kind;
     fk.actAt = t;
     fk.accents++;
   }
@@ -6514,6 +6565,7 @@
 
   function releaseFake(user) {
     fakeOwned = false;
+    deskSync(user.model);
     if (fk.poseEnable !== null && user.tracking && user.tracking.Pose) {
       user.tracking.Pose.enable = fk.poseEnable;
     }
@@ -6652,10 +6704,18 @@
   function fakeSilent(t) {
     var r = Math.random(), laptop = cfg.fakeArms !== 'down';
     var side = Math.random() < 0.75 ? fk.dom : fakeOther(fk.dom);
-    var type;
-    if (fk.talk) type = r < 0.7 ? 'rest' : 'clasp';
-    else if (fk.mode === 'screen' && laptop) type = r < 0.6 ? 'type' : r < 0.85 ? 'mouse' : 'rest';
+    var type, dsk = laptop && deskReady();
+    // At the desk, rest is one hand on the keys and the other on the mouse -
+    // how someone at a laptop actually sits - so it is most of the time;
+    // typing with both hands is a burst, not the default.
+    if (fk.talk) type = r < (dsk ? 0.85 : 0.7) ? 'rest' : 'clasp';
+    else if (fk.mode === 'screen' && laptop) {
+      type = dsk ? (r < 0.4 ? 'mouse' : r < 0.75 ? 'rest' : 'type')
+        : (r < 0.6 ? 'type' : r < 0.85 ? 'mouse' : 'rest');
+    } else if (dsk) type = r < 0.65 ? 'rest' : r < 0.77 ? 'chin' : r < 0.85 ? 'clasp' : 'fidget';
     else type = r < 0.5 ? 'rest' : r < 0.68 ? 'clasp' : r < 0.8 ? 'chin' : 'fidget';
+    // the desk's mouse is on the right
+    if (type === 'mouse' && dsk) side = 'Right';
     fk.silent = { type: type, side: side, until: t + (type === 'chin' ? rnd(3, 8) : rnd(4, 12)) };
     ['Right', 'Left'].forEach(function (k) {
       fk.arms[k].rest = v3(rnd(-0.04, 0.04), rnd(-0.02, 0.03), rnd(-0.05, 0.03));
@@ -6714,7 +6774,8 @@
   // Where this hand wants to be right now, and with what palm, wrist and
   // elbow. Written into `want`; returns the spring stiffness for the move.
   function fakeWant(side, t, st, want, chin) {
-    var home = fakeHome();
+    var dk = fk.deskA[side];
+    var home = dk && dk.type ? dk.type : fakeHome();
     var ph = fk.unit && fk.phrase;
     var sp = ph && ph.specs[side];
     var k = 14;
@@ -6728,7 +6789,11 @@
       // the preparation is quick, the rest of the phrase is carried
       return t - ph.t0 < 0.35 ? 34 : 24;
     }
-    want.p = vadd(home, st.rest);
+    // on the desk the hands are on the keys - the right one on the mouse
+    // unless both are typing - so the idle scatter is small
+    var onMouse = dk && dk.mouse && (ph || fk.silent.type !== 'type');
+    want.p = onMouse ? vadd(dk.mouse, vmul(st.rest, 0.15))
+      : vadd(home, dk && dk.type ? vmul(st.rest, 0.35) : st.rest);
     want.palm = cfg.fakeArms === 'down' ? -0.1 : -1;
     want.flex = 0.12; want.pole = 0.12; want.poleFwd = -0.4;
     if (ph) return 16;      // the hand that is not gesturing stays down
@@ -6744,7 +6809,8 @@
         st.jit = v3(rnd(-0.03, 0.03), 0, rnd(-0.03, 0.03));
         st.jitAt = t + (Math.random() < 0.3 ? rnd(0.8, 2.5) : rnd(0.15, 0.6));
       }
-      want.p = vadd(vadd(home, v3(0.2, -0.02, -0.06)), st.jit);
+      want.p = dk && dk.mouse ? vadd(dk.mouse, vmul(st.jit, 0.6))
+        : vadd(vadd(home, v3(0.2, -0.02, -0.06)), st.jit);
       k = 30;
     } else if (s.type === 'clasp') {
       want.p = v3(-fk.half + 0.17, -0.32 + st.rest.y, 0.6 + st.rest.z);
@@ -6827,6 +6893,17 @@
       }
     }
 
+    // desk anchors, read in this arm's frame every frame: the frame moves with
+    // the torso, the desk does not
+    if (deskReady()) {
+      var mk = side === 'Right' ? 'psx_type_R' : 'psx_type_L';
+      fk.deskA[side] = {
+        type: deskArm(mk, sh, out, up, fwd, L),
+        mouse: side === 'Right' ? deskArm('psx_mouse_R', sh, out, up, fwd, L) : null
+      };
+      if (!desk.faced) deskFace(fwd);
+    } else fk.deskA[side] = null;
+
     var t = now() / 1000, dt = fk.dt;
     var w = fakeWantBuf;
     var k = fakeWant(side, t, st, w, chin);
@@ -6890,9 +6967,39 @@
         if (fx) rollBone(c, hand, fx, clamp(st.flex, -0.6, 0.9) * 0.6);
       }
     }
+    // the hand on the mouse carries it
+    if (right && deskReady() && desk.mouseBase && desk.nodes.psx_mouse) {
+      var mn = desk.nodes.psx_mouse;
+      if (!fk.unit && fk.silent.type === 'mouse') {
+        var hp = worldPos(hand), mp = worldPos(desk.nodes.psx_mouse_R);
+        if (hp && mp && desk.root) {
+          var s = desk.root.scale.x || 1, ry = desk.root.rotation.y;
+          var dx = (hp.x - mp.x) / s, dz = (hp.z - mp.z) / s;
+          var lx = dx * Math.cos(ry) - dz * Math.sin(ry), lz = dx * Math.sin(ry) + dz * Math.cos(ry);
+          mn.position.x = desk.mouseBase.x + clamp(lx, -0.06, 0.06);
+          mn.position.z = desk.mouseBase.z + clamp(lz, -0.06, 0.06);
+        }
+      }
+    }
     armDbg[side].live = false;
     armDbg[side].reason = 'fake';
     return true;
+  }
+
+  // Turn the desk once to face the way the avatar's torso does. The bundle
+  // flips the hips by half a turn, and which way that leaves the model facing
+  // is easier read off the pose than reasoned about.
+  function deskFace(fwd) {
+    if (!desk.root || !desk.root.parent) return;
+    var f = { x: fwd.x, y: fwd.y, z: fwd.z };
+    var pq = desk.root.parent.getWorldQuaternion(desk.root.quaternion.clone());
+    f = qRotate({ x: -pq.x, y: -pq.y, z: -pq.z, w: pq.w }, f);
+    if (!(Math.abs(f.x) + Math.abs(f.z) > 1e-3)) return;
+    desk.root.rotation.set(0, Math.atan2(f.x, f.z), 0);
+    // quarter-turn snap: the torso may be mid-twist on the frame this runs
+    var q = Math.PI / 2;
+    desk.root.rotation.y = Math.round(desk.root.rotation.y / q) * q;
+    desk.faced = true;
   }
 
   // Mouth and expressions for the generated face. The mouth is the voice: the
@@ -6925,17 +7032,146 @@
     }
   }
 
+  // ------------------------------------------------- fake mode: the desk
+  // A painted desk cannot hold a hand: the generated arms rest at a point
+  // relative to the shoulder, so every lean the torso acts slid the hands
+  // across a picture that did not move. This is the same desk, laptop, mouse
+  // and chair as low-poly geometry (`art/desk/`, exported from the Movitera
+  // scene, no animals), and the hands aim at points marked on it - where the
+  // wrists were while typing and on the mouse - so they stay planted while
+  // the body moves above them. Only in fake mode: tracked hands would pass
+  // straight through it. While it shows, the front plate is hidden, or there
+  // would be two desks.
+  //
+  // Loaded with the bundle's own glTF parser, taken off the avatar's parse
+  // (no second copy of three). The lighting is baked into vertex colours, so
+  // the materials are made unlit (`map * vertex colour`) and then get the
+  // same PSX shader hooks as the avatar. Everything in the file is relative
+  // to the seated rig's shoulder midpoint; it is placed on this avatar's
+  // rest shoulder height and scaled by shoulder width, facing the way the
+  // avatar faces.
+  var DESK_DIR = 'art/desk/';
+  var desk = { state: 'idle', vrm: null, root: null, nodes: {}, shown: false, mouseBase: null };
+
+  function deskReady() {
+    return desk.state === 'ready' && desk.shown && cfg.fakeArms !== 'down';
+  }
+
+  function deskLoad(vrm) {
+    var gltf = vrm.__psxGltf;
+    var P = gltf && gltf.parser && gltf.parser.constructor;
+    desk.vrm = vrm;
+    if (typeof P !== 'function' || typeof fetch !== 'function') { desk.state = 'failed'; return; }
+    desk.state = 'loading';
+    var base = new URL(DESK_DIR, document.baseURI).href;
+    fetch(base + 'desk.gltf').then(function (r) {
+      if (!r.ok) throw new Error('desk ' + r.status);
+      return r.json();
+    }).then(function (json) {
+      var o = gltf.parser.options || {}, opts = {};
+      for (var k in o) opts[k] = o[k];
+      opts.path = base;
+      var parser = new P(json, opts);
+      parser.setExtensions({});
+      parser.setPlugins({});
+      parser.parse(function (res) { deskMount(vrm, res.scene); },
+        function (e) { desk.state = 'failed'; log('desk failed', e); });
+    }).catch(function (e) { desk.state = 'failed'; log('desk failed', e); });
+  }
+
+  // The renderer writes linear values straight out (three's default output
+  // encoding), while the textures and baked colours decode to linear - so the
+  // conversion back is done here, which is what Blender's display did.
+  var UNLIT_GLSL = NL + 'gl_FragColor = LinearTosRGB(vec4(diffuseColor.rgb, diffuseColor.a));' + NL;
+
+  function deskMount(vrm, root) {
+    if (desk.vrm !== vrm || models.indexOf(vrm) === -1) { desk.state = 'idle'; return; }
+    var holder = { scene: root };
+    eachMaterial(holder, function (m) {
+      m.side = DOUBLE_SIDE;
+      m.alphaTest = 0.5;
+      m.transparent = false;
+      m.depthWrite = true;
+      m.onBeforeCompile = function (shader) {
+        var f = appendToMain(shader.fragmentShader, UNLIT_GLSL);
+        if (f) shader.fragmentShader = f;
+      };
+      m.customProgramCacheKey = function () { return 'psx-unlit'; };
+      m.needsUpdate = true;
+      hookMaterial(m);
+    });
+    applyTextureFilter(holder);
+    root.traverse(function (n) {
+      if (n.name && n.name.indexOf('psx_') === 0) desk.nodes[n.name] = n;
+    });
+    var sl = desk.nodes.psx_sh_L, sr = desk.nodes.psx_sh_R;
+    var span = sl && sr ? Math.abs(sl.position.x - sr.position.x) : 0;
+    var r = vrm.__psxRestSh;
+    if (!(span > 0) || !r) { desk.state = 'failed'; log('desk: no shoulder reference'); return; }
+    var sc = r.span / span;
+    root.scale.set(sc, sc, sc);
+    var hb = boneNode(vrm, 'hips');
+    var hp = hb && worldPos(hb);
+    if (!hp) { desk.state = 'failed'; return; }
+    var hl = hb.position.clone(); hl.set(hp.x, hp.y, hp.z);
+    vrm.scene.worldToLocal(hl);
+    root.position.set(hl.x, hl.y + r.dy, hl.z);
+    root.visible = false;
+    root.name = 'psx_desk';
+    vrm.scene.add(root);
+    desk.root = root;
+    desk.faced = false;
+    var m = desk.nodes.psx_mouse;
+    desk.mouseBase = m ? { x: m.position.x, z: m.position.z } : null;
+    desk.state = 'ready';
+    log('desk ready, scale', sc.toFixed(3));
+  }
+
+  // Once per frame from the fake step (and on release): load on first use,
+  // show only while fake mode drives, turn to face the way the avatar does.
+  function deskSync(vrm) {
+    var want = !!(fakeOwned && cfg.fakeDesk && vrm);
+    // another avatar: its own desk, scaled to it
+    if (want && desk.vrm !== vrm && desk.state !== 'loading') {
+      if (desk.root && desk.root.parent) desk.root.parent.remove(desk.root);
+      desk = { state: 'idle', vrm: null, root: null, nodes: {}, shown: desk.shown, mouseBase: null };
+    }
+    if (want && desk.state === 'idle') deskLoad(vrm);
+    var show = want && desk.state === 'ready';
+    if (desk.root) desk.root.visible = show;
+    if (show !== desk.shown) { desk.shown = show; applyFront(); }
+  }
+
+  // The world point of a desk marker in one arm's frame, in arm lengths.
+  function deskArm(name, sh, out, up, fwd, L) {
+    var n = desk.nodes[name];
+    var p = n && worldPos(n);
+    if (!p) return null;
+    var rel = vsub(p, sh);
+    return v3(vdot(rel, out) / L, vdot(rel, up) / L, vdot(rel, fwd) / L);
+  }
+
   function fakeInfo() {
     return {
       enabled: !!cfg.fake, driving: fakeOwned, mode: fk.mode, talking: fk.talk,
       directed: fk.cued, style: cfg.fakeStyle, snaps: fk.snaps, accents: fk.accents,
+      act: fk.actKind, bursts: fk.bursts, loud: +fk.loud.toFixed(2), desk: desk.state + (desk.shown ? '/shown' : ''),
+      deskAt: desk.root ? (function () {
+        var r = worldPos(desk.root), h = desk.vrm && worldPos(boneNode(desk.vrm, 'hips'));
+        var t = worldPos(desk.nodes.psx_type_R);
+        var R = function (p) { return p ? [+p.x.toFixed(3), +p.y.toFixed(3), +p.z.toFixed(3)] : null; };
+        return { root: R(r), hips: R(h), typeR: R(t), rotY: +desk.root.rotation.y.toFixed(2),
+          scale: +desk.root.scale.x.toFixed(3), rest: desk.vrm && desk.vrm.__psxRestSh };
+      })() : null,
       hold: { x: +fk.hold.x.toFixed(3), y: +fk.hold.y.toFixed(3), z: +fk.hold.z.toFixed(3) },
       centre: fk.ctr ? { x: +fk.ctr.x.toFixed(3), y: +fk.ctr.y.toFixed(3), z: +fk.ctr.z.toFixed(3) } : null,
       level: +fk.lvl.toFixed(3), env: +fk.env.toFixed(3), vowel: fk.vowel,
       smile: fk.smile, typing: +fk.typing.toFixed(2), mic: mic.state,
       energy: +fk.energy.toFixed(3), gesture: fk.unit && fk.phrase ? fk.phrase.type : null,
       hands: fk.unit ? 'gesture' : fk.silent.type, recent: fk.recent.slice(),
-      head: { x: +fk.head.x.toFixed(3), y: +fk.head.y.toFixed(3), z: +fk.head.z.toFixed(3) }
+      head: { x: +fk.head.x.toFixed(3), y: +fk.head.y.toFixed(3), z: +fk.head.z.toFixed(3) },
+      // what reached the rig this frame: the neck as written, and the torso
+      out: [fk.wrote.x, fk.wrote.y, fk.wrote.z, fk.body.x + fk.bob, fk.body.y, fk.body.z]
     };
   }
 
@@ -7826,6 +8062,7 @@
   var PT = {
     'Fake mode': 'Modo fake',
     'Exaggeration': 'Exagero',
+    '3D desk': 'Mesa 3D',
     'Arms': 'Braços',
     'On the laptop': 'No notebook',
     'Down at the sides': 'Abaixados',
@@ -9431,6 +9668,7 @@
     }
     measureRigidHands(vrm);
     measureHeadCenter(vrm);
+    measureRestShoulders(vrm);
     if (!vrm.__psxDisposeHook && typeof vrm.dispose === 'function') {
       var dispose = vrm.dispose;
       vrm.__psxDisposeHook = true;
@@ -9472,7 +9710,30 @@
     return vrm;
   }
 
+  // The bind-pose shoulder midpoint in the model's own space, before any rig
+  // writes a pose: where fake mode's desk is hung from. Height and width are
+  // what it needs; the hips are the horizontal centre, so a hips flip the
+  // bundle applies later moves nothing.
+  function measureRestShoulders(vrm) {
+    try {
+      var ru = boneNode(vrm, 'rightUpperArm'), lu = boneNode(vrm, 'leftUpperArm');
+      var hb = boneNode(vrm, 'hips');
+      if (!ru || !lu || !hb || !vrm.scene || !vrm.scene.updateMatrixWorld) return;
+      vrm.scene.updateMatrixWorld(true);
+      var a = ru.getWorldPosition(ru.position.clone()), b = lu.getWorldPosition(lu.position.clone());
+      var h = hb.getWorldPosition(hb.position.clone());
+      vrm.scene.worldToLocal(a); vrm.scene.worldToLocal(b); vrm.scene.worldToLocal(h);
+      // a height above the hips and a width - both independent of where the
+      // avatar happens to stand while it registers, which is not yet settled
+      vrm.__psxRestSh = { dy: (a.y + b.y) / 2 - h.y, span: a.distanceTo(b) };
+    } catch (e) { log('rest shoulders failed', e); }
+  }
+
   function unregisterModel(vrm) {
+    if (desk.vrm === vrm) {
+      if (desk.root && desk.root.parent) desk.root.parent.remove(desk.root);
+      desk = { state: 'idle', vrm: null, root: null, nodes: {}, shown: false, mouseBase: null };
+    }
     var at = models.indexOf(vrm);
     if (at >= 0) models.splice(at, 1);
     vrm.__psxGltf = null;
@@ -10046,6 +10307,7 @@
     addToggle(fm, 'fake', T('Fake mode'), STG);
     addSelect(fm, 'fakeArms', T('Arms'), ['laptop', 'down'],
       [T('On the laptop'), T('Down at the sides')], STG);
+    addToggle(fm, 'fakeDesk', T('3D desk'), STG);
     addRange(fm, 'fakeStyle', T('Exaggeration'), 0, 1, 0.05,
       function (v) { return Math.round(v * 100) + '%'; }, STG);
     fakeNote = el('div', STG, '');
@@ -11073,7 +11335,7 @@
       frontBox.appendChild(frontImg);
       (document.body || document.documentElement).appendChild(frontBox);
     }
-    var want = cfg.frontOn ? cfg.frontSel : '';
+    var want = cfg.frontOn && !desk.shown ? cfg.frontSel : '';
     if (!want) { frontBox.style.display = 'none'; return; }
     var src = want === 'preset' ? FRONT_PRESET : '';
     if (!src) {
