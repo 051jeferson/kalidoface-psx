@@ -102,12 +102,11 @@ on:
   (the *Mouth control* select is locked to it while the mode is on - the
   camera's mouth as the speech signal read worst of every combination). The head is not copied: it is read as a
   run of *held poses*. A move counts once it leaves a small dead band and stays
-  out of it, and then the avatar snaps to the new pose - wider than you made
-  it, through a spring that overshoots and settles - and holds it. Tracking
+  out of it, and then the avatar snaps to the new pose - the same angle you
+  made, through a spring that overshoots and settles - and holds it. Tracking
   tremble never gets through and a dropped frame changes nothing, so it reads
-  keyed rather than tracked. Your "looking at my screen" angle is learned as
-  the centre, so a webcam beside the monitor does not leave the avatar turned
-  all stream. The torso follows each turn, a decided turn while talking is a
+  keyed rather than tracked. Looking at the webcam faces the viewer and
+  looking at the monitor faces the monitor - the angle is never exaggerated. The torso follows each turn, a decided turn while talking is a
   gesture stroke, and looking down at the desk puts the hands on the laptop.
   The body and hand detectors do not run. On top of that the avatar **acts the
   speech** the way hand-keyed facecams do: the head points somewhere new on
@@ -115,13 +114,16 @@ on:
   holds still about a second and gives way to the next, while the body stays
   nearly put and only leans in on a point. A laugh (a run of loud syllables)
   throws the head back and shakes the shoulders. This runs
-  with or without the webcam. **Exaggeration** sets how cartoon it is: 0% follows the camera with only the tremble filtered, 100% is wide poses
-  that snap. Without a microphone the tracked mouth's openness sets the gesture
+  with or without the webcam. **Exaggeration** sets how much the body and hands act
+  (the webcam's head angle is always yours). **Motion** poses it on twos or
+  threes - held for a few frames like hand animation - or smooth; the mouth
+  and blinks stay smooth either way. Without a microphone the tracked mouth's openness sets the gesture
   rhythm.
 - **3D desk.** In fake mode a low-poly desk, laptop, mouse and chair stand in
   front of the avatar, with the PS1 lighting baked in, and the hands type on
   the laptop's keys and move the mouse instead of hovering over a picture -
-  so they stay put while the body acts. The avatar sits on the chair, thighs
+  so they stay put while the body acts - the wrist is held in the room, not
+  relative to the shoulder. The avatar sits on the chair, thighs
   forward and feet on the floor, instead of standing behind it. The front image is hidden while it
   shows. *3D desk* in the card turns it off.
 - **Webcam off - everything is generated.** Nothing is tracked at all and the

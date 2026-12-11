@@ -242,6 +242,7 @@
     // How cartoon the directed head is: 0 follows the camera with only the
     // tremble filtered, 1 snaps into wide, held, overshooting poses.
     fakeStyle: 0.6,
+    fakeFps: 10,
     // the 3D desk (desk, laptop, mouse, chair) under fake mode's hands
     fakeDesk: true,
     // Aim the arm at the hand the camera saw instead of replaying Kalidokit's
@@ -408,6 +409,7 @@
     micMode: { one: ['assist', 'speech'] },
     fakeArms: { one: ['laptop', 'down'] },
     fakeStyle: { min: 0, max: 1 },
+    fakeFps: { one: [10, 6.67, 0] },
     eyeShutAt: { min: 0.05, max: 0.95 },
     eyeFurrowLift: { min: 0, max: 0.6 },
     browGain: { min: 0.25, max: 4 },
@@ -4323,10 +4325,7 @@
   function torsoPitch(x, c) {
     // fake mode owns the torso outright: its lean, a share of the head's own
     // pitch and the syllable bob, split over the three bones this feeds
-    if (fakeOwned) {
-      var sty = clamp(num(cfg.fakeStyle), 0, 1);
-      return (fk.body.x + fk.bob + fk.head.x * (0.2 + 0.2 * sty)) / 3;
-    }
+    if (fakeOwned) return fk.tpC;
     x = +x || 0;
     var dz = (+cfg.torsoDead || 0) * Math.PI / 180;
     var e = Math.abs(x) - dz;
@@ -6089,6 +6088,7 @@
       wrote: { x: NaN, y: NaN, z: NaN }, mouthLvl: 0,
       // acting: the head pose the voice throws, on top of everything else
       act: v3(0, 0, 0), actV: v3(0, 0, 0), actT: v3(0, 0, 0), actAt: -9, sylAt: -9, accents: 0,
+      stepAt: -1, stepNow: true, hw: v3(0, 0, 0), tpC: 0, bw: { sy: 0, sz: 0, hy: 0 },
       actKind: '', loud: 0.35, burstAt: -9, laughUntil: 0, bursts: 0, peaks: [],
       // the torso's own acting, in radians summed over the three spine bones:
       // x pitch (negative leans in), y twist, z side lean; plus a bob
@@ -6098,10 +6098,10 @@
 
   function fakeArmState() {
     return {
-      p: null, v: v3(0, 0, 0), zeta: 0.85,
+      p: null, v: v3(0, 0, 0), zeta: 0.85, pw: null, vw: null,
       palm: -1, palmV: 0, flex: 0.1, flexV: 0, pole: 0.5, poleFwd: -0.3,
       keyAt: -1, jit: v3(0, 0, 0), jitAt: 0, rest: v3(0, 0, 0), fidgetPalm: -1,
-      a: 0, b: 0, nLocal: null, seed: Math.random() * 1000
+      a: 0, b: 0, nLocal: null, seed: Math.random() * 1000, qu: null, ql: null, qh: null
     };
   }
 
@@ -6262,7 +6262,7 @@
     // A held pose is held: the references sit dead still between their
     // snaps, so the wander is smaller while talking, not larger.
     var wa = fk.talk ? 0.6 : 1;
-    var dr = fk.cued ? 0.4 : 1;   // a directed head drifts less between poses
+    var dr = fk.cued ? 0.15 : 1;  // a directed head barely drifts off its angle
     var wx = fbm(t * 0.33, s) * 0.025 * wa * dr + fk.post.x;
     var wy = fbm(t * 0.27, s + 3) * 0.05 * wa * dr + fk.post.y;
     var wz = fbm(t * 0.3, s + 5) * 0.03 * wa * dr + fk.post.z;
@@ -6331,12 +6331,43 @@
     tr.Pose.enable = true;
     var g = headGain() || 1;
     if (!F.head) F.head = { x: 0, y: 0, z: 0, width: 0.3, height: 0.6, position: { x: 0.5, y: 0.5, z: 0 } };
+    // Posed on twos, the way the references are keyed: everything above keeps
+    // simulating every frame, but the pose that reaches the rig is sampled on
+    // a fixed clock and held between samples. Mouth and blinks are not posed
+    // here and stay smooth, so speech never lags the voice. The periods are a
+    // whole number of frames at the shipped 20 fps render and at 60.
+    var per = num(cfg.fakeFps) > 0 ? 1 / num(cfg.fakeFps) : 0;
+    fk.stepNow = !per || fk.stepAt < 0 || t - fk.stepAt >= per - 0.004;
+    if (fk.stepNow) fk.stepAt = per && fk.stepAt >= 0 && t - fk.stepAt < 2 * per ? fk.stepAt + per : t;
+    var hw = fk.hw;
     // The neck rides on the torso, so a lean or twist the body throws would
     // carry the face off the camera with it. Most of it is taken back at the
     // neck: the body moves and the eyes stay on the viewer.
-    F.head.x = (fk.head.x + fk.nod + fk.act.x - 0.8 * (fk.body.x + fk.bob)) / g;
-    F.head.y = (fk.head.y + fk.act.y - 0.5 * fk.body.y) / g;
-    F.head.z = (fk.head.z + fk.roll + fk.act.z - 0.5 * fk.body.z) / g;
+    // Directed, the face points where the person's does: the acting poses
+    // and the torso go on the body, the neck takes all of the torso back,
+    // and only a little roll and the syllable nods ride on the head.
+    // The torso's totals are fakeBody's / torsoPitch's (a share of the head
+    // rides on them), so all of it comes off the neck.
+    if (fk.cued) {
+      var tsty = clamp(num(cfg.fakeStyle), 0, 1);
+      var tp = fk.body.x + fk.bob + fk.head.x * (0.2 + 0.2 * tsty);
+      var tw = fk.head.y * (0.25 + 0.2 * tsty) + fk.act.y * 0.12 + fk.body.y;
+      var tl = (fk.head.z + fk.roll * 0.5) * (0.25 + 0.15 * tsty) + fk.act.z * 0.1 + fk.body.z;
+      if (fk.stepNow) {
+        hw.x = (fk.head.x + fk.nod * 0.5 - tp) / g;
+        hw.y = (fk.head.y - tw) / g;
+        hw.z = (fk.head.z + fk.roll + fk.act.z * 0.3 - tl) / g;
+      }
+    } else if (fk.stepNow) {
+      hw.x = (fk.head.x + fk.nod + fk.act.x - 0.8 * (fk.body.x + fk.bob)) / g;
+      hw.y = (fk.head.y + fk.act.y - 0.5 * fk.body.y) / g;
+      hw.z = (fk.head.z + fk.roll + fk.act.z - 0.5 * fk.body.z) / g;
+    }
+    if (fk.stepNow) {
+      var psty = clamp(num(cfg.fakeStyle), 0, 1);
+      fk.tpC = (fk.body.x + fk.bob + fk.head.x * (0.2 + 0.2 * psty)) / 3;
+    }
+    F.head.x = hw.x; F.head.y = hw.y; F.head.z = hw.z;
     fk.wrote.x = F.head.x; fk.wrote.y = F.head.y; fk.wrote.z = F.head.z;
     fakeBody(user, F, tr.Pose);
     deskSync(user.model);
@@ -6375,18 +6406,19 @@
     if (P.RightUpperLeg) P.RightUpperLeg.z = 0;
     if (P.LeftUpperLeg) P.LeftUpperLeg.z = 0;
     var sty = clamp(num(cfg.fakeStyle), 0, 1);
-    if (P.Spine) {
-      P.Spine.x = 0;
+    var bw = fk.bw;
+    if (fk.stepNow) {
       // Spine.* are read through `leanGain()` (1 while this drives) on three
       // bones each: z as is, y at a fifth. These are totals, split for that.
       var twist = fk.head.y * (0.25 + 0.2 * sty) + fk.act.y * 0.12 + fk.body.y;
       var lean = (fk.head.z + fk.roll * 0.5) * (0.25 + 0.15 * sty) + fk.act.z * 0.1 + fk.body.z;
-      P.Spine.y = twist / 0.6;
-      P.Spine.z = lean / 3;
+      bw.sy = twist / 0.6;
+      bw.sz = lean / 3;
+      bw.hy = (fk.head.y + fk.act.y + fk.body.y) * (0.1 + 0.1 * sty);
     }
+    if (P.Spine) { P.Spine.x = 0; P.Spine.y = bw.sy; P.Spine.z = bw.sz; }
     if (P.Hips && P.Hips.rotation) {
-      P.Hips.rotation.x = 0;
-      P.Hips.rotation.y = (fk.head.y + fk.act.y + fk.body.y) * (0.1 + 0.1 * sty); P.Hips.rotation.z = 0;
+      P.Hips.rotation.x = 0; P.Hips.rotation.y = bw.hy; P.Hips.rotation.z = 0;
     }
   }
 
@@ -6505,24 +6537,21 @@
     var sty = clamp(num(cfg.fakeStyle), 0, 1);
     var g = headGain() || 1;
     var a = dt ? 1 - Math.exp(-dt / 0.07) : 1;
+    // The angle is the person's: facing the webcam is facing the viewer,
+    // facing the monitor is facing the monitor. No learned centre (it turned
+    // "looking at my screen" into looking at the camera) and no exaggeration
+    // of the angle - only the tremble is held back, by the band.
     if (!fk.rf) {
       fk.rf = v3(fk.raw.x, fk.raw.y, fk.raw.z);
-      if (!fk.ctr) fk.ctr = v3(fk.raw.x, fk.raw.y, fk.raw.z);
-      fk.hold = v3(fk.rf.x - fk.ctr.x, fk.rf.y - fk.ctr.y, fk.rf.z - fk.ctr.z);
+      fk.ctr = v3(0, 0, 0);
+      fk.hold = v3(fk.rf.x, fk.rf.y, fk.rf.z);
       fk.pend = fk.settle = 0;
     }
     var k, ratio = 0, d = {};
     var bandScale = 0.3 + sty;
-    var ca = dt ? 1 - Math.exp(-dt / 8) : 0;
     for (k in CUE_BAND) {
       fk.rf[k] += (fk.raw[k] - fk.rf[k]) * a;
-      d[k] = fk.rf[k] - fk.ctr[k];
-      if (Math.abs(d[k]) < CUE_BAND[k] * 1.5) {
-        // moving the centre moves the held pose with it, or the creep would
-        // itself read as a move
-        var step = d[k] * ca;
-        fk.ctr[k] += step; d[k] -= step; fk.hold[k] -= step;
-      }
+      d[k] = fk.rf[k];
       ratio = Math.max(ratio, Math.abs(d[k] - fk.hold[k]) / (CUE_BAND[k] * bandScale));
     }
     if (ratio > 1) {
@@ -6535,8 +6564,7 @@
         if (fk.settle > 1.1) { for (k in d) fk.hold[k] = d[k]; fk.settle = 0; }
       } else fk.settle = 0;
     }
-    var ex = 1 + 0.9 * sty;
-    for (k in CUE_LIM) fk.look[k] = clamp(fk.hold[k] * ex * g, -CUE_LIM[k], CUE_LIM[k]);
+    for (k in CUE_LIM) fk.look[k] = clamp(fk.hold[k] * g, -CUE_LIM[k], CUE_LIM[k]);
     cueAttention(t);
   }
 
@@ -6831,12 +6859,6 @@
     return k;
   }
 
-  function springAxis(st, key, to, k, dt) {
-    var c = 2 * st.zeta * Math.sqrt(k);
-    st.v[key] += (k * (to - st.p[key]) - c * st.v[key]) * dt;
-    st.p[key] += st.v[key] * dt;
-  }
-
   // The palm's normal in the hand bone's own space, read from the bind pose:
   // the product of every rest rotation from the scene root down.
   function bindPalm(hand) {
@@ -6912,11 +6934,26 @@
     w.p.x += fbm(t * 0.4, s) * 0.012;
     w.p.y += fbm(t * 0.37, s + 1) * 0.012;
     w.p.z += fbm(t * 0.43, s + 2) * 0.012;
-    if (!st.p) st.p = v3(w.p.x, w.p.y, w.p.z);
+    // The wrist is sprung in the world, not in this arm's frame: the frame
+    // moves with every lean and twist, and a spring there dragged a hand off
+    // the keys with the body and eased it back. In the world the desk holds
+    // still, so a hand on it stays put and only the arm re-solves under it;
+    // a gesture still follows the body, a fraction of a second behind.
+    var tW = vadd(sh, vadd(vadd(vmul(out, w.p.x * L), vmul(up, w.p.y * L)), vmul(fwd, w.p.z * L)));
+    if (!st.pw) { st.pw = tW; st.vw = v3(0, 0, 0); }
+    // beats arrive as arm-frame impulses (fakeBeat), in arm lengths a second
+    if (st.v.x || st.v.y || st.v.z) {
+      st.vw = vadd(st.vw, vadd(vadd(vmul(out, st.v.x * L), vmul(up, st.v.y * L)), vmul(fwd, st.v.z * L)));
+      st.v.x = st.v.y = st.v.z = 0;
+    }
     if (dt) {
-      springAxis(st, 'x', w.p.x, k, dt);
-      springAxis(st, 'y', w.p.y, k, dt);
-      springAxis(st, 'z', w.p.z, k, dt);
+      var cz = 2 * st.zeta * Math.sqrt(k);
+      st.vw = vadd(st.vw, vmul(vsub(vmul(vsub(tW, st.pw), k), vmul(st.vw, cz)), dt));
+      st.pw = vadd(st.pw, vmul(st.vw, dt));
+    }
+    var rw = vsub(st.pw, sh);
+    st.p = v3(vdot(rw, out) / L, vdot(rw, up) / L, vdot(rw, fwd) / L);
+    if (dt) {
       var cp = 2 * Math.sqrt(k);
       st.palmV += (k * (w.palm - st.palm) - cp * st.palmV) * dt; st.palm += st.palmV * dt;
       st.flexV += (k * 1.5 * (w.flex - st.flex) - cp * 1.2 * st.flexV) * dt; st.flex += st.flexV * dt;
@@ -6981,6 +7018,13 @@
         }
       }
     }
+    // on twos: the arm keeps solving, but what shows is the last sampled pose
+    if (fk.stepNow || !st.qu) {
+      if (!st.qu) { st.qu = upper.quaternion.clone(); st.ql = lower.quaternion.clone(); st.qh = hand.quaternion.clone(); }
+      st.qu.copy(upper.quaternion); st.ql.copy(lower.quaternion); st.qh.copy(hand.quaternion);
+    } else {
+      upper.quaternion.copy(st.qu); lower.quaternion.copy(st.ql); hand.quaternion.copy(st.qh);
+    }
     armDbg[side].live = false;
     armDbg[side].reason = 'fake';
     return true;
@@ -6992,6 +7036,7 @@
   // whole rig has run: thighs forward off the hip joints, a little apart,
   // shins down to the floor. The hips do not move - a chair seat sits at hip
   // height in the scene the desk was exported from.
+  var CHAIR_FWD = 0.1;   // glTF units, before the desk is scaled
   var SEAT_THIGH = { fwd: 1, down: 0.12, out: 0.1 };
   var SEAT_SHIN = { fwd: 0.12, down: 1, out: 0.03 };
 
@@ -7143,6 +7188,10 @@
     root.traverse(function (n) {
       if (n.name && n.name.indexOf('psx_') === 0) desk.nodes[n.name] = n;
     });
+    // The scene's typist leaned in, so the seat sat behind the shoulders; this
+    // avatar sits upright with the hips under them. The chair comes forward
+    // until the backrest is at the back and the seat under the hips.
+    if (desk.nodes.psx_cadeira) desk.nodes.psx_cadeira.position.z += CHAIR_FWD;
     var sl = desk.nodes.psx_sh_L, sr = desk.nodes.psx_sh_R;
     var span = sl && sr ? Math.abs(sl.position.x - sr.position.x) : 0;
     var r = vrm.__psxRestSh;
@@ -8101,13 +8150,17 @@
   var PT = {
     'Fake mode': 'Modo fake',
     'Exaggeration': 'Exagero',
+    'Motion': 'Movimento',
+    'Keyed on twos (10 fps)': 'Animado em dois (10 qps)',
+    'Keyed on threes (7 fps)': 'Animado em três (7 qps)',
+    'Smooth': 'Suave',
     '3D desk': 'Mesa 3D',
     'Arms': 'Braços',
     'On the laptop': 'No notebook',
     'Down at the sides': 'Abaixados',
     'Fake mode is on': 'Modo fake ligado',
     'fake.calBlocked': 'As calibrações precisam do rastreio real. Desligue o modo fake para calibrar.',
-    'note.fake': 'O avatar se anima sozinho: braços, mãos e tronco são gerados - gestos no ritmo da fala, digitação, mouse, posturas. Com a webcam ligada, ela vira a diretora: sorriso, olhos, sobrancelhas e expressões são os seus (a fala da boca vem sempre do microfone), e a cabeça vira poses seguradas e exageradas - você vira, ele vira mais e segura, o tremor do rastreio não passa. O corpo não é rastreado, então fica bem mais leve. Sem webcam, a cabeça também é gerada e a boca segue o microfone; com sons gravados em Calibrar bocas, a textura segue o som. Exagero: 0% segue a câmera só filtrando o tremor; 100% são poses largas com estalo.',
+    'note.fake': 'O avatar se anima sozinho: braços, mãos e tronco são gerados - gestos no ritmo da fala, digitação, mouse, posturas. Com a webcam ligada, ela vira a diretora: sorriso, olhos, sobrancelhas e expressões são os seus (a fala da boca vem sempre do microfone), e a cabeça segue o seu ângulo - olhar para a webcam é olhar para quem assiste - em poses seguradas, sem o tremor do rastreio. O corpo não é rastreado, então fica bem mais leve. Sem webcam, a cabeça também é gerada e a boca segue o microfone; com sons gravados em Calibrar bocas, a textura segue o som. Exagero: o quanto o corpo e as mãos atuam a fala (o ângulo da cabeça é sempre o seu com a webcam). Movimento: animado em dois/três segura cada pose por alguns quadros, como animação feita à mão; boca e piscadas continuam suaves.',
     'fake.off': 'Desligado.',
     'fake.on': 'Ligado, com o microfone movendo a boca.',
     'fake.noMic': 'Ligado, sem microfone: com a webcam a boca e o ritmo dos gestos seguem o seu rosto; sem webcam a boca fica fechada. Ative o microfone abaixo (o navegador pede permissão a cada sessão).',
@@ -8552,7 +8605,7 @@
   };
 
   var EN = {
-    'note.fake': 'The avatar animates itself: arms, hands and torso are generated - gestures on the rhythm of your speech, typing, the mouse, posture shifts. With the webcam on it becomes the director: smile, eyes, brows and expressions are yours (speech on the mouth always comes from the microphone), and the head becomes held, exaggerated poses - you turn, it turns further and holds, and tracking tremble never gets through. The body is not tracked, so it is much lighter. Without a webcam the head is generated too and the mouth follows the microphone; with sounds recorded in Calibrate mouths, the texture follows the sound. Exaggeration: 0% follows the camera with only the tremble filtered; 100% is wide poses that snap.',
+    'note.fake': 'The avatar animates itself: arms, hands and torso are generated - gestures on the rhythm of your speech, typing, the mouse, posture shifts. With the webcam on it becomes the director: smile, eyes, brows and expressions are yours (speech on the mouth always comes from the microphone), and the head follows your angle - looking at the webcam is looking at the viewer - as held poses, with the tracking tremble filtered out. The body is not tracked, so it is much lighter. Without a webcam the head is generated too and the mouth follows the microphone; with sounds recorded in Calibrate mouths, the texture follows the sound. Exaggeration: how much the body and hands act the speech (with the webcam, the head angle is always yours). Motion: keyed on twos/threes holds each pose for a few frames, like hand animation; mouth and blinks stay smooth.',
     'fake.calBlocked': 'Calibrations need real tracking. Switch fake mode off to calibrate.',
     'fake.off': 'Off.',
     'fake.on': 'On, with the microphone moving the mouth.',
@@ -10349,6 +10402,8 @@
     addToggle(fm, 'fakeDesk', T('3D desk'), STG);
     addRange(fm, 'fakeStyle', T('Exaggeration'), 0, 1, 0.05,
       function (v) { return Math.round(v * 100) + '%'; }, STG);
+    addSelect(fm, 'fakeFps', T('Motion'), [10, 6.67, 0],
+      [T('Keyed on twos (10 fps)'), T('Keyed on threes (7 fps)'), T('Smooth')], STG);
     fakeNote = el('div', STG, '');
     fakeNote.style.cssText = 'width:100%;font-size:12px;line-height:1.5;text-align:left;margin-top:8px';
     fakeNote.setAttribute('role', 'status');

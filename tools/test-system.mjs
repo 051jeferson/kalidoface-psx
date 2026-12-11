@@ -92,7 +92,8 @@ assert.equal(r.cfg.armIK, true, 'a bad tracking packet must not disable the reta
       f.psx.frameGate({ currentTime: clock / 1000 }, 0);
       H.x = 0.01 * Math.sin(i * 2.1); H.y = y + 0.015 * Math.sin(i * 1.7); H.z = 0;
       f.psx.idle(user, 'user');
-      ys.push(H.y);
+      // where the face points: the neck plus the twist the torso carries
+      ys.push(H.y + user.tracking.Pose.Spine.y * 0.6);
     }
     return ys;
   };
@@ -103,7 +104,7 @@ assert.equal(r.cfg.armIK, true, 'a bad tracking packet must not disable the reta
   assert.ok(spread < 0.02, `tremble inside the band does not reach the avatar (${spread})`);
   const turned = run(1.5, 0.3);
   const end = turned[turned.length - 1];
-  assert.ok(end > 0.33, `a decided turn lands wider than it was made (${end})`);
+  assert.ok(Math.abs(end - 0.3) < 0.04, `the face turns as far as the person did, not further (${end})`);
   assert.ok(f.psx.fake().snaps >= 1, 'the turn was taken as a snap');
   assert.equal(user.tracking.Face.eye.l, 1, 'the tracked eyes are left alone');
   // Talking with a still head still performs: phrases throw the head into
@@ -158,6 +159,17 @@ assert.equal(r.cfg.armIK, true, 'a bad tracking packet must not disable the reta
   voice = t => ((t * 5) % 1 < 0.5 ? 0.95 : 0.02);
   run(2);
   assert.ok(f.psx.fake().bursts >= 1, 'a run of loud syllables is a laugh');
+  // posed on twos: at 30 fps against a 10 fps pose clock, the head the rig
+  // sees changes on about a third of the frames and holds on the rest
+  voice = t => ((t % 2) < 1.6 && (t * 4) % 1 < 0.55 ? 0.6 : 0.02);
+  let changes = 0, prev = null;
+  for (let i = 0; i < 90; i++) {
+    clock += 33; f.psx.idle(user, 'user');
+    const H = user.tracking.Face.head, k = H.x + ',' + H.y + ',' + H.z;
+    if (k !== prev) changes++;
+    prev = k;
+  }
+  assert.ok(changes >= 25 && changes <= 35, `the pose is held between steps (${changes} of 90)`);
   f.psx.fakeVoice(null);
 }
 
