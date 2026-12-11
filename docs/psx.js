@@ -246,6 +246,9 @@
     screenLight: 0.6,
     // the 3D desk (desk, laptop, mouse, chair) under fake mode's hands
     fakeDesk: true,
+    // a punch-in and a shake of the shot on a startle or a laugh - the edit
+    // trick reaction videos use; off by default, it moves the whole frame
+    fakeCam: false,
     // Aim the arm at the hand the camera saw instead of replaying Kalidokit's
     // solved angles. Not a panel control - it is the rig, and the one thing
     // that turns it off is a model whose arm it cannot drive, which it works
@@ -4160,7 +4163,7 @@
     state: 'off', epoch: 0, stream: null, video: null, cv: null, cx: null,
     ctx: null, an: null, buf: null, at: 0, col: { r: 0.5, g: 0.5, b: 0.5 },
     lum: 0.5, lumSlow: -1, rms: 0, slow: 0, playing: false,
-    joltAt: -9, jolt: 0, jolts: 0, audio: false
+    joltAt: -9, jolt: 0, jolts: 0, audio: false, sylOpen: false, onset: false
   };
   var fakeScrBtn = null;
   var SCR_EVERY = 0.1;     // seconds between samples
@@ -4288,6 +4291,10 @@
       scr.rms = rms;
       // a bang: loud, and far louder than what has been playing
       if (rms > 0.06 && rms > scr.slow * 3 + 0.03) scr.jolt = Math.max(scr.jolt, rms / (scr.slow + 0.03) / 4);
+      // a syllable in what is playing: the level climbing well over its own
+      // average, then falling back - what a listener nods along to
+      if (!scr.sylOpen && rms > scr.slow * 1.4 + 0.015) { scr.sylOpen = true; scr.onset = true; }
+      else if (scr.sylOpen && rms < scr.slow * 1.1 + 0.008) scr.sylOpen = false;
       scr.slow += (rms - scr.slow) * 0.03;
       scr.playing = scr.slow > 0.01;
     }
@@ -4319,6 +4326,14 @@
   // seconds. Outside fake mode the light still follows (see the tick hook).
   function screenReact(t) {
     screenSample(t);
+    // listening: now and then a small nod along with the video's speech
+    if (scr.onset) {
+      scr.onset = false;
+      if (fk.watch > 0.5 && t - fk.lnodAt > 1.8 && Math.random() < 0.3) {
+        fk.lnodAt = t; fk.nods++;
+        fk.nodV += FAKE_DOWN * rnd(0.12, 0.26);
+      }
+    }
     if (!scr.jolt) return;
     var j = scr.jolt; scr.jolt = 0;
     if (t - scr.joltAt < JOLT_GAP) return;
@@ -6259,9 +6274,17 @@
   // size nobody tunes it, they only notice it gone.
   var BREATH_PERIOD = 4.0, BREATH_PITCH = 0.02;
 
+  // After a laugh the breath is quick and deep for a few seconds (`fk.pant`).
+  // The phase is integrated, so a changing rate never jumps the chest.
+  var breathPh = 0, breathAt = 0;
   function breath() {
     if (!cfg.breathe) return 0;
-    return Math.sin(now() / 1000 * Math.PI * 2 / BREATH_PERIOD) * BREATH_PITCH;
+    var t = now() / 1000, pa = fakeOwned ? fk.pant : 0;
+    var dt = breathAt ? clamp(t - breathAt, 0, 0.1) : 0;
+    breathAt = t;
+    breathPh += dt * Math.PI * 2 / (BREATH_PERIOD * (1 - 0.75 * pa));
+    if (breathPh > 1e4) breathPh -= Math.PI * 2 * 1000;
+    return Math.sin(breathPh) * BREATH_PITCH * (1 + 3.5 * pa);
   }
 
   // ------------------------------------------------------------- fake mode
@@ -6321,7 +6344,9 @@
       act: v3(0, 0, 0), actV: v3(0, 0, 0), actT: v3(0, 0, 0), actAt: -9, sylAt: -9, accents: 0,
       stepAt: -1, stepNow: true, hw: v3(0, 0, 0), tpC: 0, bw: { sy: 0, sz: 0, hy: 0 },
       actKind: '', loud: 0.35, burstAt: -9, laughUntil: 0, bursts: 0, peaks: [],
-      blinkForced: false, blinkStart: -9, eyeSave: null, actHold: 0, startles: 0,
+      blinkForced: false, blinkStart: -9, eyeSave: null,
+      take: null, takeUntil: 0, watch: 0, watchX: 0, pant: 0, laughWas: false,
+      after: null, lnodAt: -9, pointAt: -9, points: 0, nods: 0, actHold: 0, startles: 0,
       // the torso's own acting, in radians summed over the three spine bones:
       // x pitch (negative leans in), y twist, z side lean; plus a bob
       body: v3(0, 0, 0), bodyV: v3(0, 0, 0), bodyT: v3(0, 0, 0), bob: 0, bobV: 0
@@ -6490,6 +6515,20 @@
     }
     if (fk.smile && (t > fk.smileUntil || fk.talk)) fk.smile = 0;
 
+    // --- watching ----------------------------------------------------------
+    // Silent while the screen plays: lean in to the laptop and stay there,
+    // the way a reactor watches. A laugh ending leaves a run of heavy breaths.
+    var watching = scr.playing && !fk.talk && t - fk.quietAt > 1.2;
+    fk.watch += ((watching ? 1 : 0) - fk.watch) * (dt ? 1 - Math.exp(-dt / 1.5) : 0);
+    fk.watchX = -0.14 * fk.watch * (0.6 + 0.6 * clamp(num(cfg.fakeStyle), 0, 1));
+    if (watching && !fk.cued && fk.mode !== 'screen' && t > fk.modeUntil) fakeMode(t, 'screen');
+    fakeAfter(t);
+    var laughing = t < fk.laughUntil;
+    if (fk.laughWas && !laughing) fk.pant = 1;
+    fk.laughWas = laughing;
+    if (dt) fk.pant *= Math.exp(-dt / 3.5);
+    if (fk.take && t > fk.takeUntil) fk.take = null;
+
     // --- head ------------------------------------------------------------
     var s = fk.seed;
     // A held pose is held: the references sit dead still between their
@@ -6585,7 +6624,7 @@
     // rides on them), so all of it comes off the neck.
     if (fk.cued) {
       var tsty = clamp(num(cfg.fakeStyle), 0, 1);
-      var tp = fk.body.x + fk.bob + fk.head.x * (0.2 + 0.2 * tsty);
+      var tp = fk.body.x + fk.bob + fk.watchX + fk.head.x * (0.2 + 0.2 * tsty);
       var tw = fk.head.y * (0.25 + 0.2 * tsty) + fk.act.y * 0.12 + fk.body.y;
       var tl = (fk.head.z + fk.roll * 0.5) * (0.25 + 0.15 * tsty) + fk.act.z * 0.1 + fk.body.z;
       if (fk.stepNow) {
@@ -6594,13 +6633,13 @@
         hw.z = (fk.head.z + fk.roll + fk.act.z * 0.3 - tl) / g;
       }
     } else if (fk.stepNow) {
-      hw.x = (fk.head.x + fk.nod + fk.act.x - 0.8 * (fk.body.x + fk.bob)) / g;
+      hw.x = (fk.head.x + fk.nod + fk.act.x - 0.8 * (fk.body.x + fk.bob + fk.watchX)) / g;
       hw.y = (fk.head.y + fk.act.y - 0.5 * fk.body.y) / g;
       hw.z = (fk.head.z + fk.roll + fk.act.z - 0.5 * fk.body.z) / g;
     }
     if (fk.stepNow) {
       var psty = clamp(num(cfg.fakeStyle), 0, 1);
-      fk.tpC = (fk.body.x + fk.bob + fk.head.x * (0.2 + 0.2 * psty)) / 3;
+      fk.tpC = (fk.body.x + fk.bob + fk.watchX + fk.head.x * (0.2 + 0.2 * psty)) / 3;
     }
     F.head.x = hw.x; F.head.y = hw.y; F.head.z = hw.z;
     fk.wrote.x = F.head.x; fk.wrote.y = F.head.y; fk.wrote.z = F.head.z;
@@ -6738,6 +6777,40 @@
     fk.blinkAt = -1; turnBlink(t, 1);
     fk.actHold = t + rnd(0.8, 1.5);
     fk.actAt = t; fk.actKind = 'startle'; fk.startles++;
+    // the face takes it too: mouth open, held a beat
+    fk.take = 'shock'; fk.takeUntil = t + rnd(0.6, 1.1);
+    fk.pant = Math.max(fk.pant, 0.5);
+    camKick(0.07 * amp, 1);
+    // and then the "did you see that": at the computer a hand comes off the
+    // keys to point at the display, and the head turns to the viewer
+    fk.after = { at: t + rnd(0.5, 0.9), point: atComputer() && Math.random() < 0.6 * Math.min(1, amp + 0.3),
+      look: Math.random() < 0.65 };
+  }
+
+  // The beat after a startle: point at the screen, look at the camera.
+  function fakeAfter(t) {
+    var a = fk.after;
+    if (!a || t < a.at) return;
+    fk.after = null;
+    if (a.point) fakePointScreen(t);
+    if (a.look && !fk.cued) {
+      fakeMode(t, 'camera');
+      fk.modeUntil = t + rnd(1.5, 3);
+      fk.actT.y = 0; fk.actT.z = (Math.random() < 0.5 ? -1 : 1) * rnd(0.06, 0.12);
+      fk.actHold = Math.max(fk.actHold, t + 1.2);
+    }
+  }
+
+  // One hand off the keys, aimed at the laptop's display (the anchor is
+  // read per frame in fakeArm, so it stays on the screen as the body moves).
+  function fakePointScreen(t) {
+    if (!atComputer() || t - fk.pointAt < 10) return;
+    fk.pointAt = t; fk.points++;
+    var sp = { screen: true, from: v3(0, -0.2, 0.6), to: v3(0, -0.2, 0.6),
+      palm: rnd(-0.55, -0.3), flex: rnd(-0.2, -0.05), pole: rnd(0.3, 0.5), poleFwd: -0.1, lag: 0 };
+    fk.unit = { end: t + rnd(1.2, 2) };
+    fk.phrase = { type: 'point', t0: t, dur: rnd(0.9, 1.4), hold: rnd(0.3, 0.6), beat: 0.6,
+      specs: { Right: null, Left: sp } };
   }
 
   function fakeAccent(t, lvl) {
@@ -6769,6 +6842,8 @@
       x = -FAKE_DOWN * rnd(0.16, 0.26); y = side * rnd(0, 0.12); z = tip * rnd(0.08, 0.2);
       fk.laughUntil = t + rnd(0.8, 1.6);
       fk.burstAt = t; fk.bursts++;
+      fk.take = 'laugh'; fk.takeUntil = fk.laughUntil + 0.3;
+      camKick(0.04, 0.6);
     }
     // Anticipation: a kick the other way first, so the spring backs off a
     // little before it goes - the wind-up a keyed pose change has.
@@ -7072,7 +7147,9 @@
         if (t > fk.unit.end) endUnit(t, pc ? rnd(8, 20) : rnd(2, 7));
         else fk.phrase = newPhrase(t);
       }
-    } else if (fk.unit && t - fk.quietAt > fk.retract) endUnit(t, rnd(0.5, 3));
+    } else if (fk.unit && t - fk.quietAt > fk.retract &&
+        // a point at the screen happens in silence and finishes its stroke
+        (!fk.phrase || fk.phrase.type !== 'point' || t > fk.phrase.t0 + fk.phrase.dur + fk.phrase.hold)) endUnit(t, rnd(0.5, 3));
     if (!fk.unit && t > fk.silent.until) fakeSilent(t);
 
     var typing = !fk.unit && fk.silent.type === 'type';
@@ -7108,7 +7185,8 @@
     if (sp) {
       var u = clamp((t - ph.t0 - sp.lag) / ph.dur, 0, 1);
       u = u * u * (3 - 2 * u);
-      var p = vadd(sp.from, vmul(vsub(sp.to, sp.from), u));
+      var p = sp.screen && dk && dk.screen ? v3(dk.screen.x, dk.screen.y, dk.screen.z)
+        : vadd(sp.from, vmul(vsub(sp.to, sp.from), u));
       if (sp.amp) p.x += Math.sin((t - ph.t0) * sp.freq * 6.283 + sp.phase) * sp.amp;
       want.p = p; want.palm = sp.palm; want.flex = sp.flex;
       want.pole = sp.pole; want.poleFwd = sp.poleFwd;
@@ -7219,7 +7297,8 @@
       var mk = side === 'Right' ? 'psx_type_R' : 'psx_type_L';
       fk.deskA[side] = {
         type: deskArm(mk, sh, out, up, fwd, L),
-        mouse: side === 'Right' ? deskArm('psx_mouse_R', sh, out, up, fwd, L) : null
+        mouse: side === 'Right' ? deskArm('psx_mouse_R', sh, out, up, fwd, L) : null,
+        screen: deskPoint(sh, out, up, fwd, L)
       };
       if (!desk.faced) deskFace(fwd);
     } else fk.deskA[side] = null;
@@ -7414,6 +7493,28 @@
     }
   }
 
+  // A reaction "take": for a moment the face is a held, drawn expression
+  // instead of whatever the voice or the camera says - mouth open on a
+  // startle, the laugh cell on a laugh. Written over the presets after
+  // everything else, so the camera's own reading resumes the frame it ends.
+  function fakeTake(vrm) {
+    var proxy = vrm && vrm.blendShapeProxy;
+    if (!proxy || !fk.take) return;
+    var keys = expressionKeys();
+    var has = function (k) { return !keys.length || keys.indexOf(k) !== -1; };
+    var laugh = fk.take === 'laugh';
+    for (var k in MOUTH_KEYS) {
+      try { proxy.setValue(k, k === 'a' ? (laugh ? 0.7 : 1) : 0); } catch (e) {}
+    }
+    var smile = laugh ? (has('fun') ? 'fun' : has('joy') ? 'joy' : null) : null;
+    for (var i = 0; i < EMOTION_KEYS.length; i++) {
+      try { proxy.setValue(EMOTION_KEYS[i], EMOTION_KEYS[i] === smile ? 1 : 0); } catch (e) {}
+    }
+    if (!laugh && keys.indexOf('surprised') !== -1) {
+      try { proxy.setValue('surprised', 1); } catch (e) {}
+    }
+  }
+
   // ------------------------------------------------- fake mode: the desk
   // A painted desk cannot hold a hand: the generated arms rest at a point
   // relative to the shoulder, so every lean the torso acts slid the hands
@@ -7529,6 +7630,21 @@
   }
 
   // The world point of a desk marker in one arm's frame, in arm lengths.
+  // Where a pointing hand goes: along the line from the shoulder to the
+  // display's centre, stopping well short of touching it.
+  function deskPoint(sh, out, up, fwd, L) {
+    var tela = desk.nodes.psx_tela;
+    if (!tela || !tela.localToWorld) return null;
+    var v = desk.pv || (desk.pv = tela.position.clone());
+    v.set(0, -0.107, 0.73);
+    tela.localToWorld(v);
+    var rel = vsub(v3(v.x, v.y, v.z), sh);
+    var d = vlen(rel) / L;
+    if (!(d > 0)) return null;
+    var k = Math.min(0.88, d * 0.75) / d;
+    return v3(vdot(rel, out) / L * k, vdot(rel, up) / L * k, vdot(rel, fwd) / L * k);
+  }
+
   function deskArm(name, sh, out, up, fwd, L) {
     var n = desk.nodes[name];
     var p = n && worldPos(n);
@@ -7542,6 +7658,7 @@
       enabled: !!cfg.fake, driving: fakeOwned, mode: fk.mode, talking: fk.talk,
       directed: fk.cued, style: cfg.fakeStyle, snaps: fk.snaps, accents: fk.accents,
       act: fk.actKind, bursts: fk.bursts, startles: fk.startles, loud: +fk.loud.toFixed(2),
+      take: fk.take, watch: +fk.watch.toFixed(2), pant: +fk.pant.toFixed(2), points: fk.points, nods: fk.nods,
       screen: { state: scr.state, audio: scr.audio, playing: scr.playing, jolts: scr.jolts,
         rms: +scr.rms.toFixed(3), lum: +scr.lum.toFixed(2), light: +psxU.scrK.value.toFixed(2),
         tint: [+psxU.scr.value.x.toFixed(2), +psxU.scr.value.y.toFixed(2), +psxU.scr.value.z.toFixed(2)] },
@@ -8462,6 +8579,7 @@
     'Screen capture refused - try again': 'Captura da tela recusada - tentar de novo',
     'Screen light': 'Luz da tela',
     '3D desk': 'Mesa 3D',
+    'Zoom and shake on reactions': 'Zoom e tremida nas reações',
     'Arms': 'Braços',
     'On the laptop': 'No notebook',
     'Down at the sides': 'Abaixados',
@@ -10707,6 +10825,7 @@
     addSelect(fm, 'fakeArms', T('Arms'), ['laptop', 'down'],
       [T('On the laptop'), T('Down at the sides')], STG);
     addToggle(fm, 'fakeDesk', T('3D desk'), STG);
+    addToggle(fm, 'fakeCam', T('Zoom and shake on reactions'), STG);
     addRange(fm, 'fakeStyle', T('Exaggeration'), 0, 1, 0.05,
       function (v) { return Math.round(v * 100) + '%'; }, STG);
     addSelect(fm, 'fakeFps', T('Motion'), [10, 6.67, 0],
@@ -12006,10 +12125,12 @@
 
   function applyZoom() {
     if (typeof document.createElement !== 'function') return;
-    var z = clamp(cfg.zoom, 50, 300) / 100;
+    var z = clamp(cfg.zoom, 50, 300) / 100 * (1 + camFx.p);
+    var tf = (camFx.x || camFx.y ? 'translate(' + camFx.x.toFixed(1) + 'px,' + camFx.y.toFixed(1) + 'px) ' : '') +
+      'scale(' + z + ')';
     if (!zoomCanvas || !zoomCanvas.isConnected) zoomCanvas = document.querySelector('canvas');
-    if (zoomCanvas) zoomCanvas.style.transform = 'scale(' + z + ')';
-    if (frontBox) frontBox.style.transform = 'scale(' + z + ')';
+    if (zoomCanvas) zoomCanvas.style.transform = tf;
+    if (frontBox) frontBox.style.transform = tf;
     var body = document.body;
     if (!body) return;
     // a fresh profile never hydrated a stored back - the shipped default is
@@ -12021,9 +12142,37 @@
     body.style.background = hex && z < 1 ? hex : '';
   }
 
+  // The punch-in: a spring on the zoom kicked by a startle or a laugh, and a
+  // shake that dies off. Rides on the composition zoom, so a plate composite
+  // keeps its registration; nothing is written while it rests.
+  var camFx = { p: 0, v: 0, sh: 0, x: 0, y: 0, at: 0, live: false };
+  function camKick(punch, shake) {
+    if (!cfg.fakeCam) return;
+    camFx.v += punch * 28;
+    camFx.sh = Math.max(camFx.sh, shake);
+    camFx.live = true;
+  }
+  function camStep() {
+    var t = now() / 1000, dt = camFx.at ? clamp(t - camFx.at, 0, 0.05) : 0;
+    camFx.at = t;
+    if (!camFx.live) return false;
+    camFx.v += (-90 * camFx.p - 11 * camFx.v) * dt;
+    camFx.p += camFx.v * dt;
+    camFx.sh *= Math.exp(-dt / 0.22);
+    var a = camFx.sh * 14;
+    camFx.x = rnd(-a, a); camFx.y = rnd(-a, a);
+    if (Math.abs(camFx.p) < 1e-4 && Math.abs(camFx.v) < 1e-3 && camFx.sh < 0.02) {
+      camFx.p = camFx.v = camFx.sh = camFx.x = camFx.y = 0;
+      camFx.live = false;
+    }
+    return true;
+  }
+
   function zoomTick() {
     if (typeof document.createElement !== 'function') return;
-    if (!zoomCanvas || !zoomCanvas.isConnected || zoomCanvas.style.transform === '') applyZoom();
+    var moving = camStep();
+    if (moving || !zoomCanvas || !zoomCanvas.isConnected || zoomCanvas.style.transform === '' ||
+        (camFx.dirty && !moving)) { camFx.dirty = moving; applyZoom(); }
   }
 
   // The tray zoom button opens this panel section; the zoom control itself
@@ -13041,6 +13190,7 @@
         if (fakeOwned && !fk.cued) {
           driveBlink(vrm, rig);
           fakeFace(vrm);
+          fakeTake(vrm);
           return;
         }
         // Directed: the face is the camera's, but the head on `rig` is the
@@ -13059,6 +13209,7 @@
         } finally {
           if (hd) { hd.x = hx; hd.y = hy; hd.z = hz; }
         }
+        if (fakeOwned) fakeTake(vrm);
       } catch (e) { log('face hook failed', e); }
     },
 
@@ -13084,10 +13235,14 @@
     idle: idle,
     fake: fakeInfo,
     fakeVoice: function (fn) { fakeVoiceFn = typeof fn === 'function' ? fn : null; },
+    // console only: a jolt as if the screen had banged (amp ~0.5-1.2)
+    screenJolt: function (amp) { scr.jolt = num(amp) || 1; scr.joltAt = -9; },
     // console only, unsaved: light the model as a screen of this colour
     // (0..1 each) would, without a capture; null puts it back
     screenSim: function (r, g, b) {
       scr.sim = r == null ? null : [clamp(num(r), 0, 1), clamp(num(g), 0, 1), clamp(num(b), 0, 1)];
+      // a fourth argument says the screen is playing something - watching
+      if (scr.state !== 'active') scr.playing = !!(scr.sim && arguments[3]);
       if (!scr.sim && scr.state !== 'active') psxU.scrK.value = 0;
       scr.at = 0;
     },

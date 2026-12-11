@@ -163,6 +163,22 @@ assert.equal(r.cfg.armIK, true, 'a bad tracking packet must not disable the reta
   voice = t => ((t * 5) % 1 < 0.5 ? 0.95 : 0.02);
   run(2);
   assert.ok(f.psx.fake().bursts >= 1, 'a run of loud syllables is a laugh');
+  voice = () => 0;
+  run(2);
+  assert.ok(f.psx.fake().pant > 0.3, `a laugh leaves the breath heavy (${f.psx.fake().pant})`);
+  // a bang on the screen: a startle, and the face takes it, then lets go
+  const before = f.psx.fake().startles;
+  f.psx.screenJolt(1);
+  run(0.1);
+  assert.equal(f.psx.fake().startles, before + 1, 'a jolt from the screen is a startle');
+  assert.equal(f.psx.fake().take, 'shock', 'the face takes the startle');
+  run(1.5);
+  assert.equal(f.psx.fake().take, null, 'and lets go of it');
+  // watching: silent while the screen plays leans in
+  f.psx.screenSim(0.5, 0.5, 0.5, true);
+  run(5);
+  assert.ok(f.psx.fake().watch > 0.8, `silent while the screen plays is watching (${f.psx.fake().watch})`);
+  f.psx.screenSim(null);
   // posed on twos: at 30 fps against a 10 fps pose clock, the head the rig
   // sees changes on about a third of the frames and holds on the rest
   voice = t => ((t % 2) < 1.6 && (t * 4) % 1 < 0.55 ? 0.6 : 0.02);

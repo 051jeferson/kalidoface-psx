@@ -124,7 +124,13 @@ on:
   light coming out of the laptop's display - the face and hands facing it take
   its colour, the rest stays as it was - and a bang or a flash in it makes the avatar
   jump - share the audio in the picker for the sound half. **Screen light**
-  sets how strong the light is. Nothing is recorded or sent anywhere. Without a microphone the tracked mouth's openness sets the gesture
+  sets how strong the light is. Nothing is recorded or sent anywhere.
+  With the capture on, the avatar **reacts to what you watch**: silent while
+  it plays, it leans in to the laptop and nods along now and then; a bang or a
+  flash makes it jump with its mouth open, then point at the screen and look at
+  the viewer; a laugh ends in a few heavy breaths. **Zoom and shake on
+  reactions** adds the edit-style punch-in and shake on those moments (off by
+  default). Without a microphone the tracked mouth's openness sets the gesture
   rhythm.
 - **3D desk.** In fake mode a low-poly desk, laptop, mouse and chair stand in
   front of the avatar, with the PS1 lighting baked in, and the hands type on
