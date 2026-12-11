@@ -1105,6 +1105,36 @@ which renders offscreen and is never occluded, or launch the browser with
 `--disable-backgrounding-occluded-windows --disable-renderer-backgrounding` and
 keep the window unminimised.
 
+#### Beside OBS, mostly in fake mode
+
+`tools\obs-chrome.cmd` (double-click) opens the app in a Chrome window of its
+own, with its own profile so the flags always take: Chrome keeps drawing it
+while other windows cover it, and does not throttle it as a background page.
+It starts the local server if it is not running. Capture it with OBS **Window
+Capture** (Windows 10+ capture method) and a chroma key on the green back.
+The window opens at 720×720 - the canvas renders at a quarter resolution, so a
+smaller window loses nothing; scale it up in OBS with Scale Filtering on
+**Point** and it stays crisp. A Browser source would skip the chroma key, but
+OBS's embedded browser has no reliable microphone and no screen capture, which
+fake mode's mouth and reactions need.
+
+Fake mode itself is cheap and gets cheaper where it can:
+
+- **Silence renders at the pose clock.** Posed on twos, nothing in the picture
+  changes between pose steps while nobody talks, so silence renders at 10 fps
+  instead of 20 and the first sound brings the full rate back before the mouth
+  opens. Measured: 10.3 renders a second silent, 20.5 talking.
+- **The camera is read for 15 frames a second**, and the sensor is asked for
+  15: fake mode only takes held head poses and expressions from it, never
+  limbs, and the body and hand detectors do not run at all.
+- The generated rig costs about half a millisecond per rendered frame.
+- `PSX.perf()` shows what is capping each loop right now (`renderCap`,
+  `fakeSilent`, `trackCap`).
+
+On a machine also encoding a multistream, set OBS's own **process priority**
+to *Above normal* (Settings → Advanced) so the encoder wins when everything
+wants the CPU at once.
+
 ## Keeping the hooks alive
 
 The PSX layer only runs because a call to it was written into 40 places in the

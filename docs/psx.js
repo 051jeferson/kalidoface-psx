@@ -9853,7 +9853,10 @@
       trackHz: trackMs > 1 ? r2(1000 / trackMs) : null,
       throttling: cfg.perfAuto && autoFps < AUTO_MAX,
       tracker: trackerInfo().active, want: cfg.gpu ? 'gpu' : 'cpu',
-      keepAwake: cfg.keepAwake, hidden: !!document.hidden, onClock: awake
+      keepAwake: cfg.keepAwake, hidden: !!document.hidden, onClock: awake,
+      // what is actually capping the two loops right now
+      renderCap: renderCap, fakeSilent: !!fakeSilentRate(),
+      trackCap: fakeOwned ? FAKE_TRACK_FPS : null
     };
   }
 
@@ -10074,6 +10077,7 @@
   // of sensor/USB/upload work, not a guarantee - the dedupe gate above is what
   // actually keeps a low-delivery camera from costing inference.
   var camStage = -1, camVideo = null;
+  var FAKE_TRACK_FPS = 15;
 
   function camRate(stage) {
     if (stage === camStage) return;
@@ -10102,6 +10106,11 @@
 
     var fps = cfg.trackFps;
     if (cfg.perfAuto) fps = fps ? Math.min(fps, autoFps) : autoFps;
+    // Fake mode reads the camera for held head poses and the face's
+    // expressions, never for limbs, so it needs far fewer frames: the cue
+    // band already waits ~70 ms before it believes a move, and a blink still
+    // spans two frames at this rate.
+    if (fakeOwned) fps = fps ? Math.min(fps, FAKE_TRACK_FPS) : FAKE_TRACK_FPS;
     // The stage belongs here, next to the rate it is derived from, so a
     // perfAuto toggle or a recovered autoFps always leaves the two
     // consistent. Stage 1 = nothing divided; deeper stages halve (then
@@ -10110,7 +10119,8 @@
     // the Pi stops doing at the sensor rather than skipping later.
     var stage = cfg.perfAuto ? holiStage(fps) : 0;
     holiEvery = stage ? (stage === 2 ? 2 : 3) : 1;
-    camRate(stage);
+    // and the sensor is asked for no more than that
+    camRate(fakeOwned ? Math.max(stage, 1) : stage);
     // At the ceiling there is nothing to wait for: hand it straight back to the
     // animation frame, which is what upstream does.
     if (!fps || fps >= AUTO_MAX) return requestAnimationFrame(fn);
@@ -10141,6 +10151,14 @@
 
   var frameAt = 0;
 
+  var renderCap = 0;
+  function fakeSilentRate() {
+    var ff = num(cfg.fakeFps);
+    if (!fakeOwned || !(ff > 0) || fk.talk || fk.take || camFx.live || fk.unit) return 0;
+    if (micLevel() > 0.06 || fk.lvl > 0.06) return 0;
+    return ff;
+  }
+
   function frame() {
     // Measured before the render cap, and whether or not one is set: this is
     // how fast the machine is handing out animation frames, which is the
@@ -10150,6 +10168,14 @@
     autoSeen = seen;
 
     var fps = cfg.renderFps;
+    // Fake mode posed on twos changes the picture only on its pose clock
+    // while nobody is talking: the mouth is shut, the body holds between
+    // steps, blinks span more than one step. So silence renders at that
+    // clock - half the frames for most of a stream spent working - and the
+    // first sound puts the full rate back before the mouth needs it.
+    var slow = fakeSilentRate();
+    if (slow) fps = fps ? Math.min(fps, slow) : slow;
+    renderCap = fps || 0;
     if (fps) {
       var t = now();
       // a few ms of slack, or a 30fps budget would keep missing 60Hz ticks by a
