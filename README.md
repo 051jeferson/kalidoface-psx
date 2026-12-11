@@ -120,8 +120,9 @@ on:
   and blinks stay smooth either way. Big turns are wound up - a small move
   the other way first - and blinked through, the way keyed animation hides a
   turn on a face whose eyes are painted on.
-  **Capture screen** (opt-in, per session) lets the colour of what you are
-  watching light the character, and a bang or a flash in it makes the avatar
+  **Capture screen** (opt-in, per session) turns what you are watching into a
+  light coming out of the laptop's display - the face and hands facing it take
+  its colour, the rest stays as it was - and a bang or a flash in it makes the avatar
   jump - share the audio in the picker for the sound half. **Screen light**
   sets how strong the light is. Nothing is recorded or sent anywhere. Without a microphone the tracked mouth's openness sets the gesture
   rhythm.
@@ -129,7 +130,9 @@ on:
   front of the avatar, with the PS1 lighting baked in, and the hands type on
   the laptop's keys and move the mouse instead of hovering over a picture -
   so they stay put while the body acts - the wrist is held in the room, not
-  relative to the shoulder. The avatar sits on the chair, thighs
+  relative to the shoulder. At the desk the hands rarely leave the keyboard
+  and mouse to gesture, the way a reactor at a computer talks with the head;
+  without the desk they gesture freely. The avatar sits on the chair, thighs
   forward and feet on the floor, instead of standing behind it. The front image is hidden while it
   shows. *3D desk* in the card turns it off.
 - **Webcam off - everything is generated.** Nothing is tracked at all and the

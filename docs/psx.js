@@ -943,11 +943,14 @@
   // The tunables are uniforms rather than generated code, so the sliders are
   // live; only affine changes the program, because it needs a varying.
 
-  // uPsxScr is the light the captured screen throws on the model (a gain per
-  // channel, 1 = none) and uPsxScrK how much of it to take - 0 while nothing
-  // is captured, which leaves every pixel exactly as it was.
+  // The captured screen as a point light: uPsxScr its colour, uPsxScrP where
+  // it is (the laptop's display when the desk shows; otherwise the head, and
+  // the shader puts a screen between it and the camera - uPsxScrM 0), uPsxScrR
+  // the falloff radius in world units, uPsxScrK how strong. K 0 while nothing
+  // is captured leaves every pixel exactly as it was.
   var psxU = { grid: { value: 0 }, levels: { value: 0 },
-    scr: { value: { x: 1, y: 1, z: 1 } }, scrK: { value: 0 } };
+    scr: { value: { x: 0, y: 0, z: 0 } }, scrK: { value: 0 },
+    scrP: { value: { x: 0, y: 1.4, z: 0 } }, scrM: { value: 0 }, scrR: { value: 0.5 } };
 
   function syncShaderUniforms() {
     psxU.grid.value = (on() && cfg.vertexSnap) ? cfg.snapGrid : 0;
@@ -990,7 +993,30 @@
   ].join(NL);
 
   // Before the dither, so the tint is quantised with everything else.
-  var SCREEN_GLSL = 'if (uPsxScrK > 0.0) gl_FragColor.rgb *= mix(vec3(1.0), uPsxScr, uPsxScrK);';
+  // Light only adds: a dark screen leaves the baked colours alone rather than
+  // filtering them. The facing term uses the flat face normal from screen-
+  // space derivatives - PS1 flat shading, free, and correct on any skinned
+  // pose because it is taken from the final world positions. With no
+  // derivatives (WebGL 1) the light falls off with distance only.
+  var SCREEN_GLSL = [
+    'if (uPsxScrK > 0.0) {',
+    '  vec3 sp = uPsxScrP;',
+    '  if (uPsxScrM < 0.5) sp += normalize(cameraPosition - uPsxScrP) * uPsxScrR * 1.4 - vec3(0.0, uPsxScrR * 0.3, 0.0);',
+    '  vec3 L = sp - vPsxWp;',
+    '  float dl = max(length(L), 1e-4);',
+    '  float fall = 1.0 / (1.0 + dl * dl / (uPsxScrR * uPsxScrR));',
+    '  float face = 1.0;',
+    '#ifdef PSX_DERIV',
+    '  vec3 fn = cross(dFdx(vPsxWp), dFdy(vPsxWp));',
+    '  if (dot(fn, fn) > 1e-12) {',
+    '    fn = normalize(fn);',
+    '    if (dot(fn, cameraPosition - vPsxWp) < 0.0) fn = -fn;',
+    '    face = clamp(dot(fn, L / dl) * 0.85 + 0.15, 0.0, 1.0);',
+    '  }',
+    '#endif',
+    '  gl_FragColor.rgb *= 1.0 + uPsxScr * (uPsxScrK * fall * face * 1.7);',
+    '}'
+  ].join(NL);
 
   // 4x4 ordered Bayer without an array, since GLSL ES 1.0 will not index one
   // with a non-constant.
@@ -1019,9 +1045,19 @@
         var affine = affineOn() && !!this.map;
 
         var vsHead = 'uniform float uPsxGrid;' + NL;
-        var fsHead = 'uniform float uPsxLevels;' + NL +
-          'uniform vec3 uPsxScr;' + NL + 'uniform float uPsxScrK;' + NL;
+        var fsHead = 'uniform float uPsxLevels;' + NL;
         var vsTail = SNAP_GLSL;
+        // the screen light needs the final world position; every built-in
+        // material declares `transformed` in begin_vertex, a custom one may not
+        var lit = /#include <begin_vertex>/.test(shader.vertexShader);
+        if (lit) {
+          vsHead += 'varying vec3 vPsxWp;' + NL;
+          fsHead += 'uniform vec3 uPsxScr;' + NL + 'uniform float uPsxScrK;' + NL +
+            'uniform vec3 uPsxScrP;' + NL + 'uniform float uPsxScrM;' + NL +
+            'uniform float uPsxScrR;' + NL + 'varying vec3 vPsxWp;' + NL;
+          if (renderer && renderer.capabilities && renderer.capabilities.isWebGL2) fsHead = '#define PSX_DERIV' + NL + fsHead;
+          vsTail = 'vPsxWp = (modelMatrix * vec4(transformed, 1.0)).xyz;' + NL + vsTail;
+        }
 
         if (affine) {
           vsHead += 'varying float vPsxW;' + NL;
@@ -1036,13 +1072,18 @@
         var vs = prependToMain(shader.vertexShader, vsHead);
         vs = vs && appendToMain(vs, NL + vsTail + NL);
         var fs = prependToMain(shader.fragmentShader, fsHead);
-        fs = fs && appendToMain(fs, NL + SCREEN_GLSL + NL + DITHER_GLSL + NL);
+        fs = fs && appendToMain(fs, NL + (lit ? SCREEN_GLSL + NL : '') + DITHER_GLSL + NL);
         if (!vs || !fs) { log('shader hook skipped, no main() found'); return; }
 
         shader.uniforms.uPsxGrid = psxU.grid;
         shader.uniforms.uPsxLevels = psxU.levels;
-        shader.uniforms.uPsxScr = psxU.scr;
-        shader.uniforms.uPsxScrK = psxU.scrK;
+        if (lit) {
+          shader.uniforms.uPsxScr = psxU.scr;
+          shader.uniforms.uPsxScrK = psxU.scrK;
+          shader.uniforms.uPsxScrP = psxU.scrP;
+          shader.uniforms.uPsxScrM = psxU.scrM;
+          shader.uniforms.uPsxScrR = psxU.scrR;
+        }
         shader.vertexShader = vs;
         shader.fragmentShader = fs;
       } catch (e) {
@@ -4200,9 +4241,24 @@
     } catch (error) { fail(error); }
   }
 
+  // An average of a whole screen is greyish; a light the colour of that grey
+  // just whitens the face. Push it away from grey so the hue reads.
+  function setScrLight(r, g, b) {
+    var m = (r + g + b) / 3, k = 1.7, u = psxU.scr.value;
+    u.x = Math.max(0, m + (r - m) * k);
+    u.y = Math.max(0, m + (g - m) * k);
+    u.z = Math.max(0, m + (b - m) * k);
+  }
+
   function screenSample(t) {
-    if (scr.state !== 'active' || t - scr.at < SCR_EVERY) return;
+    if ((scr.state !== 'active' && !scr.sim) || t - scr.at < SCR_EVERY) return;
     scr.at = t;
+    if (scr.sim) {
+      setScrLight(scr.sim[0], scr.sim[1], scr.sim[2]);
+      psxU.scrK.value = clamp(num(cfg.screenLight), 0, 1);
+      screenPlace();
+      return;
+    }
     var v = scr.video;
     if (v && v.readyState >= 2 && scr.cx) {
       try {
@@ -4220,9 +4276,10 @@
         scr.lumSlow += (lum - scr.lumSlow) * 0.06;
       } catch (e) {}
     }
-    var u = psxU.scr.value, cc = scr.col;
-    u.x = 0.6 + 0.8 * cc.r; u.y = 0.6 + 0.8 * cc.g; u.z = 0.6 + 0.8 * cc.b;
+    var cc = scr.col;
+    setScrLight(cc.r, cc.g, cc.b);
     psxU.scrK.value = clamp(num(cfg.screenLight), 0, 1);
+    screenPlace();
     if (scr.an && scr.ctx && scr.ctx.state === 'running') {
       scr.an.getFloatTimeDomainData(scr.buf);
       var sq = 0;
@@ -4234,6 +4291,28 @@
       scr.slow += (rms - scr.slow) * 0.03;
       scr.playing = scr.slow > 0.01;
     }
+  }
+
+  // Where the light comes from: the laptop's display while the desk shows,
+  // else the head (the shader stands a screen in front of it, toward the
+  // camera, since that is where the monitor and the webcam are).
+  function screenPlace() {
+    var P = psxU.scrP.value, vrm = desk.vrm || models[0];
+    var rest = vrm && vrm.__psxRestSh;
+    psxU.scrR.value = rest && rest.span > 0 ? rest.span * 1.6 : 0.5;
+    var tela = desk.shown && desk.nodes.psx_tela;
+    if (tela && tela.localToWorld) {
+      // the export bakes the vertices, so the node sits at the desk's origin;
+      // the display's centre, in glTF units, is measured off desk.gltf
+      var v = scr.tv || (scr.tv = tela.position.clone());
+      v.set(0, -0.107, 0.73);
+      tela.localToWorld(v);
+      P.x = v.x; P.y = v.y; P.z = v.z; psxU.scrM.value = 1;
+      return;
+    }
+    var h = vrm && boneNode(vrm, 'head'), hp = h && worldPos(h);
+    if (hp) { P.x = hp.x; P.y = hp.y; P.z = hp.z; }
+    psxU.scrM.value = 0;
   }
 
   // From fakeStep: sample, and turn a jolt into a startle at most every few
@@ -6777,7 +6856,7 @@
     fk.pend = fk.settle = 0;
     fk.snaps++;
     // a decided turn while talking is a stroke, and brings the hands up
-    if (fk.talk && ratio > 1.6) {
+    if (fk.talk && ratio > 1.6 && !atComputer()) {
       fakeBeat(Math.min(1, ratio / 4));
       fk.unitTry = Math.min(fk.unitTry, t);
     }
@@ -6870,9 +6949,13 @@
   }
 
   function newPhrase(t) {
+    var pc = atComputer();
     var type = pickGesture();
+    // at the computer: one hand, a beat or a short point/present, and it is
+    // the keyboard hand - the right one keeps the mouse
+    if (pc && type !== 'beat' && type !== 'point' && type !== 'present') type = Math.random() < 0.6 ? 'beat' : 'present';
     var ph = { type: type, t0: t, dur: rnd(1.2, 3.4), beat: 1, specs: { Right: null, Left: null } };
-    var one = Math.random() < 0.72 ? fk.dom : fakeOther(fk.dom);
+    var one = pc ? (Math.random() < 0.8 ? 'Left' : 'Right') : Math.random() < 0.72 ? fk.dom : fakeOther(fk.dom);
     var both = false, sp, base;
     if (type === 'beat') {
       both = Math.random() < 0.25;
@@ -6923,6 +7006,7 @@
     }
     // now and then the hand stays where the stroke left it for a moment
     ph.hold = Math.random() < 0.3 ? rnd(0.3, 1.2) : 0;
+    if (pc) { both = false; ph.dur = Math.min(ph.dur, rnd(0.8, 1.6)); ph.hold = Math.min(ph.hold, 0.4); }
     if (both) {
       ph.specs[fk.dom] = sp;
       ph.specs[fakeOther(fk.dom)] = nearCopy(sp);
@@ -6940,11 +7024,11 @@
     // At the desk, rest is one hand on the keys and the other on the mouse -
     // how someone at a laptop actually sits - so it is most of the time;
     // typing with both hands is a burst, not the default.
-    if (fk.talk) type = r < (dsk ? 0.85 : 0.7) ? 'rest' : 'clasp';
+    if (fk.talk) type = dsk ? (r < 0.85 ? 'rest' : 'mouse') : r < 0.7 ? 'rest' : 'clasp';
     else if (fk.mode === 'screen' && laptop) {
       type = dsk ? (r < 0.4 ? 'mouse' : r < 0.75 ? 'rest' : 'type')
         : (r < 0.6 ? 'type' : r < 0.85 ? 'mouse' : 'rest');
-    } else if (dsk) type = r < 0.65 ? 'rest' : r < 0.77 ? 'chin' : r < 0.85 ? 'clasp' : 'fidget';
+    } else if (dsk) type = r < 0.82 ? 'rest' : r < 0.9 ? 'mouse' : r < 0.96 ? 'chin' : 'fidget';
     else type = r < 0.5 ? 'rest' : r < 0.68 ? 'clasp' : r < 0.8 ? 'chin' : 'fidget';
     // the desk's mouse is on the right
     if (type === 'mouse' && dsk) side = 'Right';
@@ -6963,19 +7047,29 @@
 
   // Once per frame, from fakeStep: start and stop units, move through
   // phrases, keep the silent activity fresh and tap the keys.
+  // At the computer - the desk is up and the hands are on the laptop - the
+  // reference barely lets go of the keys and the mouse to gesture: the head
+  // and the face do the talking, and a hand comes up only now and then, for
+  // a beat or two, and goes straight back. Away from it the hands talk.
+  function atComputer() {
+    return cfg.fakeArms !== 'down' && deskReady() && desk.shown;
+  }
+
   function fakeGestures(t, dt) {
     fk.energy += (fk.env - fk.energy) * (dt ? 1 - Math.exp(-dt / 3) : 0);
+    var pc = atComputer();
     if (fk.talk) {
       if (!fk.unit && t >= fk.unitTry && t >= fk.restUntil) {
         // louder, sustained speech gestures more; quiet speech mostly does not
-        var chance = 0.45 + 0.5 * Math.min(1, fk.energy * 2.5);
+        var e = Math.min(1, fk.energy * 2.5);
+        var chance = pc ? 0.06 + 0.14 * e : 0.45 + 0.5 * e;
         if (Math.random() < chance) {
-          fk.unit = { end: t + rnd(4, 16) };
+          fk.unit = { end: t + (pc ? rnd(0.8, 2.5) : rnd(4, 16)) };
           fk.phrase = newPhrase(t);
-        } else fk.unitTry = t + rnd(1.5, 4);
+        } else fk.unitTry = t + (pc ? rnd(3, 7) : rnd(1.5, 4));
       }
       if (fk.unit && t > fk.phrase.t0 + fk.phrase.dur + fk.phrase.hold) {
-        if (t > fk.unit.end) endUnit(t, rnd(2, 7));
+        if (t > fk.unit.end) endUnit(t, pc ? rnd(8, 20) : rnd(2, 7));
         else fk.phrase = newPhrase(t);
       }
     } else if (fk.unit && t - fk.quietAt > fk.retract) endUnit(t, rnd(0.5, 3));
@@ -12990,6 +13084,13 @@
     idle: idle,
     fake: fakeInfo,
     fakeVoice: function (fn) { fakeVoiceFn = typeof fn === 'function' ? fn : null; },
+    // console only, unsaved: light the model as a screen of this colour
+    // (0..1 each) would, without a capture; null puts it back
+    screenSim: function (r, g, b) {
+      scr.sim = r == null ? null : [clamp(num(r), 0, 1), clamp(num(g), 0, 1), clamp(num(b), 0, 1)];
+      if (!scr.sim && scr.state !== 'active') psxU.scrK.value = 0;
+      scr.at = 0;
+    },
 
     pose: pose,
     hands: hands,
