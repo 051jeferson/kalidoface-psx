@@ -121,7 +121,8 @@ on:
 - **3D desk.** In fake mode a low-poly desk, laptop, mouse and chair stand in
   front of the avatar, with the PS1 lighting baked in, and the hands type on
   the laptop's keys and move the mouse instead of hovering over a picture -
-  so they stay put while the body acts. The front image is hidden while it
+  so they stay put while the body acts. The avatar sits on the chair, thighs
+  forward and feet on the floor, instead of standing behind it. The front image is hidden while it
   shows. *3D desk* in the card turns it off.
 - **Webcam off - everything is generated.** Nothing is tracked at all and the
   microphone is the mouth:

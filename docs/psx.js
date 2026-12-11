@@ -6986,6 +6986,45 @@
     return true;
   }
 
+  // Seated at the desk. The bundle's legs either stand or plant the feet by
+  // moving the hips (its tracked-legs branch), and the hips must stay where
+  // the desk was hung from, so the legs are aimed here instead, after the
+  // whole rig has run: thighs forward off the hip joints, a little apart,
+  // shins down to the floor. The hips do not move - a chair seat sits at hip
+  // height in the scene the desk was exported from.
+  var SEAT_THIGH = { fwd: 1, down: 0.12, out: 0.1 };
+  var SEAT_SHIN = { fwd: 0.12, down: 1, out: 0.03 };
+
+  function fakeSeat(vrm) {
+    var c = armCache(vrm);
+    if (!c.ok) return;
+    var b = vrm.__psxSeat;
+    if (!b) {
+      b = vrm.__psxSeat = {
+        ru: boneNode(vrm, 'rightUpperLeg'), rl: boneNode(vrm, 'rightLowerLeg'), rf: boneNode(vrm, 'rightFoot'),
+        lu: boneNode(vrm, 'leftUpperLeg'), ll: boneNode(vrm, 'leftLowerLeg'), lf: boneNode(vrm, 'leftFoot')
+      };
+    }
+    if (!b.ru || !b.rl || !b.rf || !b.lu || !b.ll || !b.lf) return;
+    var pr = worldPos(b.ru), pl = worldPos(b.lu);
+    var lat = pr && pl && vnorm(vsub(pr, pl));
+    if (!lat) return;
+    lat = vnorm({ x: lat.x, y: 0, z: lat.z });
+    if (!lat) return;
+    var up = { x: 0, y: 1, z: 0 };
+    var fwd = vcross(up, lat);
+    // the hips may be twisted by the acting; the legs follow the desk, not
+    // the pelvis, so they are aimed off the same frame every frame
+    [['r', 1], ['l', -1]].forEach(function (sd) {
+      var k = sd[0], o = sd[1];
+      var thigh = vnorm(vadd(vadd(vmul(fwd, SEAT_THIGH.fwd), vmul(up, -SEAT_THIGH.down)), vmul(lat, o * SEAT_THIGH.out)));
+      var shin = vnorm(vadd(vadd(vmul(fwd, SEAT_SHIN.fwd), vmul(up, -SEAT_SHIN.down)), vmul(lat, o * SEAT_SHIN.out)));
+      aimBone(c, b[k + 'u'], b[k + 'l'], thigh);
+      b[k + 'u'].updateMatrixWorld(true);
+      aimBone(c, b[k + 'l'], b[k + 'f'], shin);
+    });
+  }
+
   // Turn the desk once to face the way the avatar's torso does. The bundle
   // flips the hips by half a turn, and which way that leaves the model facing
   // is easier read off the pose than reasoned about.
@@ -12608,6 +12647,7 @@
     tick: function (vrm) {
       if (!vrm) return;
       applyHeld(vrm);
+      if (fakeOwned && desk.shown && desk.vrm === vrm) fakeSeat(vrm);
       if (vrm.__psxUvBinds) applyUvBinds(vrm);
       sampleReach(vrm);
     },
