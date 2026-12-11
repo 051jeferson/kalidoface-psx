@@ -117,7 +117,13 @@ on:
   with or without the webcam. **Exaggeration** sets how much the body and hands act
   (the webcam's head angle is always yours). **Motion** poses it on twos or
   threes - held for a few frames like hand animation - or smooth; the mouth
-  and blinks stay smooth either way. Without a microphone the tracked mouth's openness sets the gesture
+  and blinks stay smooth either way. Big turns are wound up - a small move
+  the other way first - and blinked through, the way keyed animation hides a
+  turn on a face whose eyes are painted on.
+  **Capture screen** (opt-in, per session) lets the colour of what you are
+  watching light the character, and a bang or a flash in it makes the avatar
+  jump - share the audio in the picker for the sound half. **Screen light**
+  sets how strong the light is. Nothing is recorded or sent anywhere. Without a microphone the tracked mouth's openness sets the gesture
   rhythm.
 - **3D desk.** In fake mode a low-poly desk, laptop, mouse and chair stand in
   front of the avatar, with the PS1 lighting baked in, and the hands type on

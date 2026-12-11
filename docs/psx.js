@@ -243,6 +243,7 @@
     // tremble filtered, 1 snaps into wide, held, overshooting poses.
     fakeStyle: 0.6,
     fakeFps: 10,
+    screenLight: 0.6,
     // the 3D desk (desk, laptop, mouse, chair) under fake mode's hands
     fakeDesk: true,
     // Aim the arm at the hand the camera saw instead of replaying Kalidokit's
@@ -410,6 +411,7 @@
     fakeArms: { one: ['laptop', 'down'] },
     fakeStyle: { min: 0, max: 1 },
     fakeFps: { one: [10, 6.67, 0] },
+    screenLight: { min: 0, max: 1 },
     eyeShutAt: { min: 0.05, max: 0.95 },
     eyeFurrowLift: { min: 0, max: 0.6 },
     browGain: { min: 0.25, max: 4 },
@@ -941,7 +943,11 @@
   // The tunables are uniforms rather than generated code, so the sliders are
   // live; only affine changes the program, because it needs a varying.
 
-  var psxU = { grid: { value: 0 }, levels: { value: 0 } };
+  // uPsxScr is the light the captured screen throws on the model (a gain per
+  // channel, 1 = none) and uPsxScrK how much of it to take - 0 while nothing
+  // is captured, which leaves every pixel exactly as it was.
+  var psxU = { grid: { value: 0 }, levels: { value: 0 },
+    scr: { value: { x: 1, y: 1, z: 1 } }, scrK: { value: 0 } };
 
   function syncShaderUniforms() {
     psxU.grid.value = (on() && cfg.vertexSnap) ? cfg.snapGrid : 0;
@@ -983,6 +989,9 @@
     '}'
   ].join(NL);
 
+  // Before the dither, so the tint is quantised with everything else.
+  var SCREEN_GLSL = 'if (uPsxScrK > 0.0) gl_FragColor.rgb *= mix(vec3(1.0), uPsxScr, uPsxScrK);';
+
   // 4x4 ordered Bayer without an array, since GLSL ES 1.0 will not index one
   // with a non-constant.
   var DITHER_GLSL = [
@@ -1010,7 +1019,8 @@
         var affine = affineOn() && !!this.map;
 
         var vsHead = 'uniform float uPsxGrid;' + NL;
-        var fsHead = 'uniform float uPsxLevels;' + NL;
+        var fsHead = 'uniform float uPsxLevels;' + NL +
+          'uniform vec3 uPsxScr;' + NL + 'uniform float uPsxScrK;' + NL;
         var vsTail = SNAP_GLSL;
 
         if (affine) {
@@ -1026,11 +1036,13 @@
         var vs = prependToMain(shader.vertexShader, vsHead);
         vs = vs && appendToMain(vs, NL + vsTail + NL);
         var fs = prependToMain(shader.fragmentShader, fsHead);
-        fs = fs && appendToMain(fs, NL + DITHER_GLSL + NL);
+        fs = fs && appendToMain(fs, NL + SCREEN_GLSL + NL + DITHER_GLSL + NL);
         if (!vs || !fs) { log('shader hook skipped, no main() found'); return; }
 
         shader.uniforms.uPsxGrid = psxU.grid;
         shader.uniforms.uPsxLevels = psxU.levels;
+        shader.uniforms.uPsxScr = psxU.scr;
+        shader.uniforms.uPsxScrK = psxU.scrK;
         shader.vertexShader = vs;
         shader.fragmentShader = fs;
       } catch (e) {
@@ -4095,6 +4107,146 @@
     } catch (error) { fail(error); }
   }
 
+  // ------------------------------------------------------- screen capture
+  //
+  // What is on the screen lights the face, the way a monitor lights a face in
+  // a dark room, and what it plays can make the avatar jump. Session-only
+  // and opt-in like the microphone: getDisplayMedia needs a click every
+  // time, and nothing about it is saved except how strong the light is.
+  // The picture is read at 8x6 pixels ten times a second, the sound as one
+  // RMS a sample - nothing is kept, drawn or sent anywhere.
+  var scr = {
+    state: 'off', epoch: 0, stream: null, video: null, cv: null, cx: null,
+    ctx: null, an: null, buf: null, at: 0, col: { r: 0.5, g: 0.5, b: 0.5 },
+    lum: 0.5, lumSlow: -1, rms: 0, slow: 0, playing: false,
+    joltAt: -9, jolt: 0, jolts: 0, audio: false
+  };
+  var fakeScrBtn = null;
+  var SCR_EVERY = 0.1;     // seconds between samples
+  var JOLT_GAP = 4;        // seconds between two startles
+
+  function syncScreenUi() {
+    if (!fakeScrBtn) return;
+    fakeScrBtn.textContent = T(scr.state === 'requesting' ? 'Cancel screen capture'
+      : scr.state === 'active' ? 'Stop screen capture'
+      : scr.state === 'denied' ? 'Screen capture refused - try again' : 'Capture screen (light and reactions)');
+    fakeScrBtn.setAttribute('aria-pressed', String(scr.state === 'active'));
+  }
+
+  function stopScreen(state) {
+    scr.epoch++;
+    if (scr.stream) scr.stream.getTracks().forEach(function (tr) { try { tr.stop(); } catch (e) {} });
+    if (scr.ctx) { try { scr.ctx.close().catch(function () {}); } catch (e) {} }
+    if (scr.video) { try { scr.video.srcObject = null; } catch (e) {} }
+    scr.stream = scr.video = scr.ctx = scr.an = scr.buf = null;
+    scr.playing = false; scr.audio = false; scr.rms = scr.slow = 0; scr.lumSlow = -1; scr.jolt = 0;
+    psxU.scrK.value = 0;
+    scr.state = state || 'off';
+    syncScreenUi();
+  }
+
+  function startScreen() {
+    if (scr.state === 'active' || scr.state === 'requesting') return;
+    var media = navigator.mediaDevices;
+    if (!media || !media.getDisplayMedia) { stopScreen('unavailable'); return; }
+    var epoch = ++scr.epoch;
+    scr.state = 'requesting';
+    syncScreenUi();
+    var AC = window.AudioContext || window.webkitAudioContext;
+    // inside the click, like the microphone: permission can take a while
+    var ctx = null;
+    try { ctx = AC ? new AC() : null; if (ctx) ctx.resume().catch(function () {}); } catch (e) { ctx = null; }
+    function fail(error) {
+      if (ctx) { try { ctx.close().catch(function () {}); } catch (e) {} }
+      if (epoch !== scr.epoch) return;
+      stopScreen(error && error.name === 'NotAllowedError' ? 'denied' : 'unavailable');
+    }
+    try {
+      media.getDisplayMedia({
+        video: { frameRate: { ideal: 5, max: 10 }, width: { ideal: 320 } },
+        audio: true, selfBrowserSurface: 'exclude', systemAudio: 'include'
+      }).then(function (stream) {
+        if (epoch !== scr.epoch) {
+          stream.getTracks().forEach(function (tr) { tr.stop(); });
+          if (ctx) ctx.close().catch(function () {});
+          return;
+        }
+        scr.stream = stream;
+        var v = document.createElement('video');
+        v.muted = true; v.playsInline = true; v.srcObject = stream;
+        var pl = v.play(); if (pl && pl.catch) pl.catch(function () {});
+        scr.video = v;
+        if (!scr.cv) {
+          scr.cv = document.createElement('canvas');
+          scr.cv.width = 8; scr.cv.height = 6;
+          scr.cx = scr.cv.getContext('2d', { willReadFrequently: true });
+        }
+        var vt = stream.getVideoTracks()[0];
+        if (vt) vt.addEventListener('ended', function () { if (epoch === scr.epoch) stopScreen(); });
+        var at = stream.getAudioTracks();
+        if (at.length && ctx) {
+          // analysed only - never connected to the speakers, so no echo
+          scr.ctx = ctx;
+          scr.an = ctx.createAnalyser();
+          scr.an.fftSize = 1024;
+          scr.an.smoothingTimeConstant = 0;
+          scr.buf = new Float32Array(512);
+          ctx.createMediaStreamSource(new MediaStream([at[0]])).connect(scr.an);
+          scr.audio = true;
+        } else if (ctx) { ctx.close().catch(function () {}); }
+        scr.state = 'active';
+        syncScreenUi();
+      }).catch(fail);
+    } catch (error) { fail(error); }
+  }
+
+  function screenSample(t) {
+    if (scr.state !== 'active' || t - scr.at < SCR_EVERY) return;
+    scr.at = t;
+    var v = scr.video;
+    if (v && v.readyState >= 2 && scr.cx) {
+      try {
+        scr.cx.drawImage(v, 0, 0, 8, 6);
+        var d = scr.cx.getImageData(0, 0, 8, 6).data, r = 0, g = 0, b = 0, n = d.length / 4;
+        for (var i = 0; i < d.length; i += 4) { r += d[i]; g += d[i + 1]; b += d[i + 2]; }
+        r /= n * 255; g /= n * 255; b /= n * 255;
+        var k = 0.45, c = scr.col;
+        c.r += (r - c.r) * k; c.g += (g - c.g) * k; c.b += (b - c.b) * k;
+        var lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        scr.lum = lum;
+        if (scr.lumSlow < 0) scr.lumSlow = lum;
+        // a flash: the picture far brighter than it has been
+        if (lum - scr.lumSlow > 0.3) scr.jolt = Math.max(scr.jolt, (lum - scr.lumSlow) * 2);
+        scr.lumSlow += (lum - scr.lumSlow) * 0.06;
+      } catch (e) {}
+    }
+    var u = psxU.scr.value, cc = scr.col;
+    u.x = 0.6 + 0.8 * cc.r; u.y = 0.6 + 0.8 * cc.g; u.z = 0.6 + 0.8 * cc.b;
+    psxU.scrK.value = clamp(num(cfg.screenLight), 0, 1);
+    if (scr.an && scr.ctx && scr.ctx.state === 'running') {
+      scr.an.getFloatTimeDomainData(scr.buf);
+      var sq = 0;
+      for (var j = 0; j < scr.buf.length; j++) sq += scr.buf[j] * scr.buf[j];
+      var rms = Math.sqrt(sq / scr.buf.length);
+      scr.rms = rms;
+      // a bang: loud, and far louder than what has been playing
+      if (rms > 0.06 && rms > scr.slow * 3 + 0.03) scr.jolt = Math.max(scr.jolt, rms / (scr.slow + 0.03) / 4);
+      scr.slow += (rms - scr.slow) * 0.03;
+      scr.playing = scr.slow > 0.01;
+    }
+  }
+
+  // From fakeStep: sample, and turn a jolt into a startle at most every few
+  // seconds. Outside fake mode the light still follows (see the tick hook).
+  function screenReact(t) {
+    screenSample(t);
+    if (!scr.jolt) return;
+    var j = scr.jolt; scr.jolt = 0;
+    if (t - scr.joltAt < JOLT_GAP) return;
+    scr.joltAt = t; scr.jolts++;
+    fakeStartle(t, j);
+  }
+
   function micLevel() {
     if (mic.state !== 'active') return 0;
     if (mic.ctx.state !== 'running' || mic.track.muted) {
@@ -6090,6 +6242,7 @@
       act: v3(0, 0, 0), actV: v3(0, 0, 0), actT: v3(0, 0, 0), actAt: -9, sylAt: -9, accents: 0,
       stepAt: -1, stepNow: true, hw: v3(0, 0, 0), tpC: 0, bw: { sy: 0, sz: 0, hy: 0 },
       actKind: '', loud: 0.35, burstAt: -9, laughUntil: 0, bursts: 0, peaks: [],
+      blinkForced: false, blinkStart: -9, eyeSave: null, actHold: 0, startles: 0,
       // the torso's own acting, in radians summed over the three spine bones:
       // x pitch (negative leans in), y twist, z side lean; plus a bob
       body: v3(0, 0, 0), bodyV: v3(0, 0, 0), bodyT: v3(0, 0, 0), bob: 0, bobV: 0
@@ -6208,6 +6361,7 @@
       lvl = fk.mouthLvl;
     }
     fk.lvl = lvl;
+    screenReact(t);
     var tau = lvl > fk.env ? 0.03 : 0.16;
     fk.env += (lvl - fk.env) * (dt ? 1 - Math.exp(-dt / tau) : 1);
     if (lvl > 0.06) fk.talkUntil = t + 0.7;
@@ -6248,8 +6402,8 @@
     } else if (t > fk.modeUntil) {
       if (fk.talk) fakeMode(t, Math.random() < 0.15 ? 'away' : 'camera');
       else {
-        var r = Math.random();
-        fakeMode(t, r < 0.5 ? 'screen' : r < 0.8 ? 'camera' : 'away');
+        var r = Math.random(), wa2 = scr.playing ? 0.8 : 0.5;
+        fakeMode(t, r < wa2 ? 'screen' : r < wa2 + (1 - wa2) * 0.6 ? 'camera' : 'away');
       }
     }
     if (!fk.cued && !fk.talk && t > fk.nextSmile) {
@@ -6263,12 +6417,14 @@
     // snaps, so the wander is smaller while talking, not larger.
     var wa = fk.talk ? 0.6 : 1;
     var dr = fk.cued ? 0.15 : 1;  // a directed head barely drifts off its angle
-    var wx = fbm(t * 0.33, s) * 0.025 * wa * dr + fk.post.x;
-    var wy = fbm(t * 0.27, s + 3) * 0.05 * wa * dr + fk.post.y;
-    var wz = fbm(t * 0.3, s + 5) * 0.03 * wa * dr + fk.post.z;
+    // posture shifts are the generator's; a directed head is the person's
+    var po = fk.cued ? 0 : 1;
+    var wx = fbm(t * 0.33, s) * 0.025 * wa * dr + fk.post.x * po;
+    var wy = fbm(t * 0.27, s + 3) * 0.05 * wa * dr + fk.post.y * po;
+    var wz = fbm(t * 0.3, s + 5) * 0.03 * wa * dr + fk.post.z * po;
     var o;
     // the acting layer: thrown poses that hold, then return in the silence
-    if (!fk.talk && t - fk.quietAt > 0.7 && (fk.actT.x || fk.actT.y || fk.actT.z)) {
+    if (!fk.talk && t - fk.quietAt > 0.7 && t > fk.actHold && (fk.actT.x || fk.actT.y || fk.actT.z)) {
       fk.actT.x = fk.actT.y = fk.actT.z = 0;
       // settle back, not to dead centre: people stay a little the way they ended
       fk.bodyT.x *= 0.25; fk.bodyT.y *= 0.3; fk.bodyT.z *= 0.3;
@@ -6307,7 +6463,7 @@
       var b = t - fk.blinkAt;
       fk.eye = b < 0.07 ? 1 - b / 0.07 : b < 0.11 ? 0 : b < 0.2 ? (b - 0.11) / 0.09 : 1;
       if (b >= 0.2) {
-        fk.blinkAt = -1;
+        fk.blinkAt = -1; fk.blinkForced = false;
         if (!fk.again && Math.random() < 0.15) { fk.again = true; fk.nextBlink = t + 0.08; }
         else { fk.again = false; fk.nextBlink = t + (fk.talk ? rnd(1.5, 4) : rnd(2.2, 5.5)); }
       }
@@ -6371,8 +6527,23 @@
     fk.wrote.x = F.head.x; fk.wrote.y = F.head.y; fk.wrote.z = F.head.z;
     fakeBody(user, F, tr.Pose);
     deskSync(user.model);
-    // Directed: eyes, mouth and brows are the camera's, untouched.
-    if (fk.cued) return;
+    // Directed: eyes, mouth and brows are the camera's, untouched - except a
+    // blink thrown on a turn, which is the keyed eye-lead an atlas can do.
+    // The tracker's own value is kept aside and put back when the blink ends,
+    // or the last closed frame would stick until the next solve.
+    if (fk.cued) {
+      var es = fk.eyeSave;
+      if (fk.blinkForced && F.eye) {
+        if (!es) es = fk.eyeSave = { l: 1, r: 1, wl: NaN, wr: NaN };
+        if (F.eye.l !== es.wl || F.eye.r !== es.wr) { es.l = num(F.eye.l); es.r = num(F.eye.r); }
+        F.eye.l = es.wl = Math.min(es.l, fk.eye);
+        F.eye.r = es.wr = Math.min(es.r, fk.eye);
+      } else if (es) {
+        if (F.eye && F.eye.l === es.wl && F.eye.r === es.wr) { F.eye.l = es.l; F.eye.r = es.r; }
+        fk.eyeSave = null;
+      }
+      return;
+    }
     faceOcc = false;
     if (!F.eye) F.eye = { l: 1, r: 1 };
     F.eye.l = F.eye.r = fk.eye;
@@ -6467,6 +6638,29 @@
     return 'front';
   }
 
+  function turnBlink(t, p) {
+    if (fk.blinkAt >= 0 || t - fk.blinkStart < 0.8 || Math.random() > p) return;
+    fk.blinkAt = fk.blinkStart = t; fk.blinkForced = true;
+    fk.nextBlink = Math.max(fk.nextBlink, t + rnd(1.5, 3));
+  }
+
+  // A jolt from the screen: a bang in its audio or a flash in its picture.
+  // Chin back, the body sits back, a blink, held a moment before it settles.
+  function fakeStartle(t, amp) {
+    var sty = clamp(num(cfg.fakeStyle), 0, 1);
+    amp = clamp(amp, 0.4, 1.2) * (0.5 + sty);
+    var side = Math.random() < 0.5 ? -1 : 1;
+    var x = -FAKE_DOWN * rnd(0.1, 0.17), y = side * rnd(0, 0.06), z = side * rnd(0.03, 0.1);
+    fk.actV.x -= (x * amp - fk.act.x) * 0.8;
+    fk.actT.x = x * amp; fk.actT.y = y * amp; fk.actT.z = z * amp;
+    fk.bodyT.x = rnd(0.12, 0.22) * amp;
+    fk.bodyV.x += 0.8 * amp;
+    fk.bobV += rnd(0.8, 1.3) * amp;
+    fk.blinkAt = -1; turnBlink(t, 1);
+    fk.actHold = t + rnd(0.8, 1.5);
+    fk.actAt = t; fk.actKind = 'startle'; fk.startles++;
+  }
+
   function fakeAccent(t, lvl) {
     var gap = t - fk.sylAt;
     fk.sylAt = t;
@@ -6497,6 +6691,15 @@
       fk.laughUntil = t + rnd(0.8, 1.6);
       fk.burstAt = t; fk.bursts++;
     }
+    // Anticipation: a kick the other way first, so the spring backs off a
+    // little before it goes - the wind-up a keyed pose change has.
+    var an = 1.4 + 1.4 * sty;
+    fk.actV.x -= (x * amp - fk.act.x) * an;
+    fk.actV.y -= (y * amp - fk.act.y) * an;
+    fk.actV.z -= (z * amp - fk.act.z) * an;
+    // and a blink across a big turn: the eyes cannot lead on an atlas face,
+    // so they close through it, the way keyed animation hides a turn
+    if (Math.abs(y * amp - fk.act.y) > 0.1 || kind === 'burst') turnBlink(t, 0.75);
     fk.actT.x = x * amp; fk.actT.y = y * amp; fk.actT.z = z * amp;
     // The body leans in on a point and sits back on a laugh; otherwise it
     // goes most of the way back to neutral and follows the head a little.
@@ -6519,14 +6722,11 @@
   // a bone. The head is read as a run of held poses: a move counts once it
   // leaves a dead band around the pose being held and stays out of it for a
   // few frames (or leaves it by a lot), and then the avatar snaps to the new
-  // pose - exaggerated, through an underdamped spring - and holds it. The
-  // tremble never gets past the band, a dropped frame changes nothing, and
-  // the motion reads keyed rather than tracked. Drift inside the band is
-  // taken up after a moment, so a pose cannot stay wrong.
-  //
-  // The centre is learned, slowly and only while the head is near it: a
-  // webcam beside the monitor makes "looking at my screen" a constant turn,
-  // and that turn is not something the avatar should be doing all stream.
+  // pose - the person's own angle, wound up and through an underdamped
+  // spring - and holds it. The tremble never gets past the band, a dropped
+  // frame changes nothing, and the motion reads keyed rather than tracked.
+  // Drift inside the band is taken up after a moment, so a pose cannot stay
+  // wrong.
   //
   // Arms, hands and torso stay the generator's; the turns feed it (a big
   // snap while talking is a stroke, a look down is the laptop).
@@ -6569,7 +6769,11 @@
   }
 
   function cueSnap(t, d, ratio) {
-    for (var k in d) fk.hold[k] = d[k];
+    var g = headGain() || 1, sty = clamp(num(cfg.fakeStyle), 0, 1);
+    var an = 0.4 + 1.4 * sty;
+    for (var k in d) fk.vel[k] -= (d[k] - fk.hold[k]) * g * an;
+    if (Math.abs(d.y - fk.hold.y) * g > 0.15 || ratio > 2.5) turnBlink(t, 0.6);
+    for (k in d) fk.hold[k] = d[k];
     fk.pend = fk.settle = 0;
     fk.snaps++;
     // a decided turn while talking is a stroke, and brings the hands up
@@ -7243,7 +7447,11 @@
     return {
       enabled: !!cfg.fake, driving: fakeOwned, mode: fk.mode, talking: fk.talk,
       directed: fk.cued, style: cfg.fakeStyle, snaps: fk.snaps, accents: fk.accents,
-      act: fk.actKind, bursts: fk.bursts, loud: +fk.loud.toFixed(2), desk: desk.state + (desk.shown ? '/shown' : ''),
+      act: fk.actKind, bursts: fk.bursts, startles: fk.startles, loud: +fk.loud.toFixed(2),
+      screen: { state: scr.state, audio: scr.audio, playing: scr.playing, jolts: scr.jolts,
+        rms: +scr.rms.toFixed(3), lum: +scr.lum.toFixed(2), light: +psxU.scrK.value.toFixed(2),
+        tint: [+psxU.scr.value.x.toFixed(2), +psxU.scr.value.y.toFixed(2), +psxU.scr.value.z.toFixed(2)] },
+      desk: desk.state + (desk.shown ? '/shown' : ''),
       deskAt: desk.root ? (function () {
         var r = worldPos(desk.root), h = desk.vrm && worldPos(boneNode(desk.vrm, 'hips'));
         var t = worldPos(desk.nodes.psx_type_R);
@@ -8154,13 +8362,18 @@
     'Keyed on twos (10 fps)': 'Animado em dois (10 qps)',
     'Keyed on threes (7 fps)': 'Animado em três (7 qps)',
     'Smooth': 'Suave',
+    'Capture screen (light and reactions)': 'Capturar tela (luz e reações)',
+    'Stop screen capture': 'Parar captura da tela',
+    'Cancel screen capture': 'Cancelar captura da tela',
+    'Screen capture refused - try again': 'Captura da tela recusada - tentar de novo',
+    'Screen light': 'Luz da tela',
     '3D desk': 'Mesa 3D',
     'Arms': 'Braços',
     'On the laptop': 'No notebook',
     'Down at the sides': 'Abaixados',
     'Fake mode is on': 'Modo fake ligado',
     'fake.calBlocked': 'As calibrações precisam do rastreio real. Desligue o modo fake para calibrar.',
-    'note.fake': 'O avatar se anima sozinho: braços, mãos e tronco são gerados - gestos no ritmo da fala, digitação, mouse, posturas. Com a webcam ligada, ela vira a diretora: sorriso, olhos, sobrancelhas e expressões são os seus (a fala da boca vem sempre do microfone), e a cabeça segue o seu ângulo - olhar para a webcam é olhar para quem assiste - em poses seguradas, sem o tremor do rastreio. O corpo não é rastreado, então fica bem mais leve. Sem webcam, a cabeça também é gerada e a boca segue o microfone; com sons gravados em Calibrar bocas, a textura segue o som. Exagero: o quanto o corpo e as mãos atuam a fala (o ângulo da cabeça é sempre o seu com a webcam). Movimento: animado em dois/três segura cada pose por alguns quadros, como animação feita à mão; boca e piscadas continuam suaves.',
+    'note.fake': 'O avatar se anima sozinho: braços, mãos e tronco são gerados - gestos no ritmo da fala, digitação, mouse, posturas. Com a webcam ligada, ela vira a diretora: sorriso, olhos, sobrancelhas e expressões são os seus (a fala da boca vem sempre do microfone), e a cabeça segue o seu ângulo - olhar para a webcam é olhar para quem assiste - em poses seguradas, sem o tremor do rastreio. O corpo não é rastreado, então fica bem mais leve. Sem webcam, a cabeça também é gerada e a boca segue o microfone; com sons gravados em Calibrar bocas, a textura segue o som. Exagero: o quanto o corpo e as mãos atuam a fala (o ângulo da cabeça é sempre o seu com a webcam). Movimento: animado em dois/três segura cada pose por alguns quadros, como animação feita à mão; boca e piscadas continuam suaves. Capturar tela: a cor do que está na tela ilumina o personagem e um estrondo ou clarão no que você assiste o faz se assustar (marque "compartilhar áudio" no seletor para as reações ao som). Nada é gravado nem enviado.',
     'fake.off': 'Desligado.',
     'fake.on': 'Ligado, com o microfone movendo a boca.',
     'fake.noMic': 'Ligado, sem microfone: com a webcam a boca e o ritmo dos gestos seguem o seu rosto; sem webcam a boca fica fechada. Ative o microfone abaixo (o navegador pede permissão a cada sessão).',
@@ -8605,7 +8818,7 @@
   };
 
   var EN = {
-    'note.fake': 'The avatar animates itself: arms, hands and torso are generated - gestures on the rhythm of your speech, typing, the mouse, posture shifts. With the webcam on it becomes the director: smile, eyes, brows and expressions are yours (speech on the mouth always comes from the microphone), and the head follows your angle - looking at the webcam is looking at the viewer - as held poses, with the tracking tremble filtered out. The body is not tracked, so it is much lighter. Without a webcam the head is generated too and the mouth follows the microphone; with sounds recorded in Calibrate mouths, the texture follows the sound. Exaggeration: how much the body and hands act the speech (with the webcam, the head angle is always yours). Motion: keyed on twos/threes holds each pose for a few frames, like hand animation; mouth and blinks stay smooth.',
+    'note.fake': 'The avatar animates itself: arms, hands and torso are generated - gestures on the rhythm of your speech, typing, the mouse, posture shifts. With the webcam on it becomes the director: smile, eyes, brows and expressions are yours (speech on the mouth always comes from the microphone), and the head follows your angle - looking at the webcam is looking at the viewer - as held poses, with the tracking tremble filtered out. The body is not tracked, so it is much lighter. Without a webcam the head is generated too and the mouth follows the microphone; with sounds recorded in Calibrate mouths, the texture follows the sound. Exaggeration: how much the body and hands act the speech (with the webcam, the head angle is always yours). Motion: keyed on twos/threes holds each pose for a few frames, like hand animation; mouth and blinks stay smooth. Capture screen: the colour of what is on screen lights the character, and a bang or a flash in what you are watching makes it jump (tick "share audio" in the picker for the sound reactions). Nothing is recorded or sent.',
     'fake.calBlocked': 'Calibrations need real tracking. Switch fake mode off to calibrate.',
     'fake.off': 'Off.',
     'fake.on': 'On, with the microphone moving the mouth.',
@@ -10416,6 +10629,17 @@
       else startMic();
     });
     fm.appendChild(fakeMicBtn);
+    fakeScrBtn = el('button', 'trigger ' + STG, '');
+    fakeScrBtn.type = 'button';
+    fakeScrBtn.style.marginTop = '8px';
+    fakeScrBtn.addEventListener('click', function () {
+      if (scr.state === 'active' || scr.state === 'requesting') stopScreen();
+      else startScreen();
+    });
+    fm.appendChild(fakeScrBtn);
+    syncScreenUi();
+    addRange(fm, 'screenLight', T('Screen light'), 0, 1, 0.05,
+      function (v) { return Math.round(v * 100) + '%'; }, STG);
     frag.appendChild(fm);
 
     frag.appendChild(cat(T('Face'), STG));
@@ -12703,6 +12927,7 @@
       if (!vrm) return;
       applyHeld(vrm);
       if (fakeOwned && desk.shown && desk.vrm === vrm) fakeSeat(vrm);
+      if (!fakeOwned) { screenSample(now() / 1000); scr.jolt = 0; }
       if (vrm.__psxUvBinds) applyUvBinds(vrm);
       sampleReach(vrm);
     },

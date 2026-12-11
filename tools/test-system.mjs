@@ -107,8 +107,9 @@ assert.equal(r.cfg.armIK, true, 'a bad tracking packet must not disable the reta
   assert.ok(Math.abs(end - 0.3) < 0.04, `the face turns as far as the person did, not further (${end})`);
   assert.ok(f.psx.fake().snaps >= 1, 'the turn was taken as a snap');
   assert.equal(user.tracking.Face.eye.l, 1, 'the tracked eyes are left alone');
-  // Talking with a still head still performs: phrases throw the head into
-  // new poses (the mouth stands in for the microphone here).
+  // Talking with a still head still performs: phrases throw the body into
+  // new poses while the face keeps the person's angle (the mouth stands in
+  // for the microphone here).
   const M = user.tracking.Face.mouth;
   const talking = [];
   for (let i = 0; i < 120; i++) {
@@ -118,10 +119,13 @@ assert.equal(r.cfg.armIK, true, 'a bad tracking packet must not disable the reta
     // syllables at ~4 Hz, a pause every second and a half
     M.y = (i % 45) < 30 && (i % 8) < 4 ? 0.5 : 0;
     f.psx.idle(user, 'user');
-    talking.push(H.y);
+    const S = user.tracking.Pose.Spine;
+    talking.push([S.y, S.z, H.x]);
   }
   assert.ok(f.psx.fake().accents >= 2, `speech throws accent poses (${f.psx.fake().accents})`);
-  const tSpread = Math.max(...talking) - Math.min(...talking);
+  const tSpread = Math.max(...[0, 1, 2].map(k => {
+    const v = talking.map(a => a[k]); return Math.max(...v) - Math.min(...v);
+  }));
   assert.ok(tSpread > 0.05, `a still head performs while talking (${tSpread})`);
   M.y = 0;
   clock += 2000;
