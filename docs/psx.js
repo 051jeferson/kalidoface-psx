@@ -997,29 +997,28 @@
 
   // Before the dither, so the tint is quantised with everything else.
   // Light only adds: a dark screen leaves the baked colours alone rather than
-  // filtering them. The facing term uses the flat face normal from screen-
-  // space derivatives - PS1 flat shading, free, and correct on any skinned
-  // pose because it is taken from the final world positions. With no
-  // derivatives (WebGL 1) the light falls off with distance only.
-  var SCREEN_GLSL = [
+  // filtering them. Lit per vertex - Gouraud, which is what the PS1 itself
+  // did - from the skinned vertex normal with a soft wrap, and interpolated
+  // across the face. The first version took a flat normal per pixel from
+  // dFdx/dFdy: every polygon got its own hard-edged patch of light, which on
+  // a low-poly face read as blotches, and it cost a derivative per pixel
+  // instead of a dot per vertex. A material without a normal chunk gets the
+  // distance falloff alone.
+  var SCREEN_VS = [
     'if (uPsxScrK > 0.0) {',
+    '  vec3 pw = (modelMatrix * vec4(transformed, 1.0)).xyz;',
     '  vec3 sp = uPsxScrP;',
     '  if (uPsxScrM < 0.5) sp += normalize(cameraPosition - uPsxScrP) * uPsxScrR * 1.4 - vec3(0.0, uPsxScrR * 0.3, 0.0);',
-    '  vec3 L = sp - vPsxWp;',
+    '  vec3 L = sp - pw;',
     '  float dl = max(length(L), 1e-4);',
-    '  float fall = 1.0 / (1.0 + dl * dl / (uPsxScrR * uPsxScrR));',
     '  float face = 1.0;',
-    '#ifdef PSX_DERIV',
-    '  vec3 fn = cross(dFdx(vPsxWp), dFdy(vPsxWp));',
-    '  if (dot(fn, fn) > 1e-12) {',
-    '    fn = normalize(fn);',
-    '    if (dot(fn, cameraPosition - vPsxWp) < 0.0) fn = -fn;',
-    '    face = clamp(dot(fn, L / dl) * 0.85 + 0.15, 0.0, 1.0);',
-    '  }',
+    '#ifdef PSX_NRM',
+    '  face = clamp(dot(normalize(mat3(modelMatrix) * objectNormal), L / dl) * 0.6 + 0.4, 0.0, 1.0);',
     '#endif',
-    '  gl_FragColor.rgb *= 1.0 + uPsxScr * (uPsxScrK * fall * face * 1.7);',
-    '}'
+    '  vPsxScrF = face / (1.0 + dl * dl / (uPsxScrR * uPsxScrR));',
+    '} else vPsxScrF = 0.0;'
   ].join(NL);
+  var SCREEN_GLSL = 'if (uPsxScrK > 0.0) gl_FragColor.rgb *= 1.0 + uPsxScr * (uPsxScrK * vPsxScrF * 1.4);';
 
   // 4x4 ordered Bayer without an array, since GLSL ES 1.0 will not index one
   // with a non-constant.
@@ -1054,12 +1053,12 @@
         // material declares `transformed` in begin_vertex, a custom one may not
         var lit = /#include <begin_vertex>/.test(shader.vertexShader);
         if (lit) {
-          vsHead += 'varying vec3 vPsxWp;' + NL;
-          fsHead += 'uniform vec3 uPsxScr;' + NL + 'uniform float uPsxScrK;' + NL +
-            'uniform vec3 uPsxScrP;' + NL + 'uniform float uPsxScrM;' + NL +
-            'uniform float uPsxScrR;' + NL + 'varying vec3 vPsxWp;' + NL;
-          if (renderer && renderer.capabilities && renderer.capabilities.isWebGL2) fsHead = '#define PSX_DERIV' + NL + fsHead;
-          vsTail = 'vPsxWp = (modelMatrix * vec4(transformed, 1.0)).xyz;' + NL + vsTail;
+          vsHead += 'uniform float uPsxScrK;' + NL + 'uniform vec3 uPsxScrP;' + NL +
+            'uniform float uPsxScrM;' + NL + 'uniform float uPsxScrR;' + NL +
+            'varying float vPsxScrF;' + NL;
+          if (/#include <beginnormal_vertex>/.test(shader.vertexShader)) vsHead = '#define PSX_NRM' + NL + vsHead;
+          fsHead += 'uniform vec3 uPsxScr;' + NL + 'uniform float uPsxScrK;' + NL + 'varying float vPsxScrF;' + NL;
+          vsTail = SCREEN_VS + NL + vsTail;
         }
 
         if (affine) {
