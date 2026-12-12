@@ -190,6 +190,21 @@ assert.equal(r.cfg.armIK, true, 'a bad tracking packet must not disable the reta
     prev = k;
   }
   assert.ok(changes >= 25 && changes <= 35, `the pose is held between steps (${changes} of 90)`);
+  // the mouth flaps on the syllables, not once per phrase: an atlas cell is
+  // shut or open, and a level held over the bar for a whole phrase showed one
+  // open mouth from the first syllable to the last
+  const vals = {};
+  const vrm = { blendShapeProxy: { setValue(k, v) { vals[k] = v; }, getValue: k => vals[k] || 0 } };
+  const rig = { mouth: { x: 0, y: 0, shape: {} }, head: { x: 0, y: 0, z: 0 }, brow: 0, eye: { l: 1, r: 1 } };
+  voice = t => ((t % 2) < 1.6 ? ((t * 4) % 1 < 0.7 ? 0.5 + 0.4 * Math.sin(t * 9) ** 2 : 0.12) : 0);
+  let opens = 0, wasOpen = false;
+  for (let i = 0; i < 120; i++) {
+    clock += 33; f.psx.idle(user, 'user'); f.psx.face(vrm, rig);
+    const open = f.psx.fake().mouth.w > 0.18;
+    if (open && !wasOpen) opens++;
+    wasOpen = open;
+  }
+  assert.ok(opens >= 12, `the mouth opens on each syllable (${opens} in 4 s of ~13)`);
   f.psx.fakeVoice(null);
 }
 

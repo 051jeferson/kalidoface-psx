@@ -229,8 +229,19 @@ Never edit `docs/assets/index.*.js` by hand. After a Glitch/Vite rebuild that ch
 ## Do not
 
 - Microphone assist is session-only and opt-in. Only `micSensitivity` persists.
-  Sample the fixed 512-float buffer from the face loop at most 20 Hz; never add
-  a second polling loop. The optional audio fallback during `faceOcc` overrides
+  Sample the fixed 1024-float buffer (21 ms of each 50) at most 20 Hz, from the
+  render loop's own `frame()` - on the frame about to render (`micLevel(40)`)
+  and between renders at the plain 50 ms gate; never add a second polling loop.
+  Reading only on rendered frames halved the rate: a 20 fps render lands a few
+  ms short of a 50 ms gate, so every other read was skipped.
+- Speech on an atlas mouth goes through `speechGate`, never the raw level. The
+  cell is a switch, so a level held over its bar opened the mouth once per
+  phrase and kept it open (0 of 163 syllable gaps closed on a synthetic voice).
+  The gate closes on a dip under 0.6 of the syllable's peak and reopens on a
+  climb over its trough - relative, so loud speech flaps too - and decides once
+  per reading. The face hook also re-picks the atlas cells after writing the
+  presets (`applyUvBinds`), since the tick hook picks them before it and showed
+  the mouth a rendered frame late. `PSX.fake().mouth` is the readout. The optional audio fallback during `faceOcc` overrides
   vowel output only, without modifying the camera's `lastViseme` or recordings.
   Permission cancellation must stop a stream that resolves after cancellation.
 

@@ -4138,7 +4138,7 @@
         mic.analyser = mic.ctx.createAnalyser();
         mic.analyser.fftSize = 2048;
         mic.analyser.smoothingTimeConstant = 0;
-        mic.buffer = new Float32Array(512);
+        mic.buffer = new Float32Array(1024);
         mic.spectrum = new Float32Array(1024);
         mic.feature = new Float32Array(MIC_DIMS);
         mic.source = mic.ctx.createMediaStreamSource(stream);
@@ -4340,7 +4340,7 @@
     fakeStartle(t, j);
   }
 
-  function micLevel() {
+  function micLevel(gapMs) {
     if (mic.state !== 'active') return 0;
     if (mic.ctx.state !== 'running' || mic.track.muted) {
       mic.level = 0;
@@ -4348,7 +4348,7 @@
       return 0;
     }
     var t = now();
-    if (t - mic.at < 50) return mic.level;
+    if (t - mic.at < (gapMs || 50)) return mic.level;
     mic.at = t;
     mic.analyser.getFloatTimeDomainData(mic.buffer);
     var sum = 0, squares = 0;
@@ -4373,11 +4373,36 @@
     return mic.level;
   }
 
+  // An atlas mouth is a switch, not a dial: past the cell's bar it shows the
+  // open photo, under it the shut one. Fed the level straight, any word spoken
+  // above the bar held the mouth open from the first syllable to the last -
+  // measured on a synthetic voice, it opened once per phrase and closed in none
+  // of the gaps between syllables. So the level is read for its dips: the
+  // mouth shuts when the level falls well under the peak of the syllable it is
+  // in, and opens again when it climbs well over the trough it fell to. Both
+  // are relative, so a loud voice flaps as much as a quiet one. Decided once
+  // per audio reading (`seq`), never on render retries.
+  var gate = { open: false, hi: 0, lo: 0, seq: -1 };
+  function speechGate(level, seq) {
+    if (seq === gate.seq) return gate.open;
+    gate.seq = seq;
+    if (gate.open) {
+      if (level > gate.hi) gate.hi = level;
+      if (level < 0.06 || level < gate.hi * 0.6) { gate.open = false; gate.lo = level; }
+    } else {
+      if (level < gate.lo) gate.lo = level;
+      if (level > 0.1 && level > gate.lo + Math.max(0.04, gate.lo * 0.3)) {
+        gate.open = true; gate.hi = level;
+      }
+    }
+    return gate.open;
+  }
+
   function micInfo() {
     return { state: mic.state, error: mic.error, level: mic.level, reads: mic.reads,
       mode: cfg.micMode, device: mic.track ? mic.track.label || '' : '',
       vowel: mic.vowel, calibrated: !!cfg.micMouth, spectralReads: mic.spectralReads,
-      maxHz: 20, samplesPerRead: 512, analysisMs: mic.reads ? mic.ms / mic.reads : 0 };
+      maxHz: 20, samplesPerRead: 1024, analysisMs: mic.reads ? mic.ms / mic.reads : 0 };
   }
 
   window.addEventListener('pagehide', function () { stopMic(); });
@@ -4395,7 +4420,8 @@
     // its own recordings; camera prototypes carry no acoustic information.
     if (!micSpeech() && !faceOcc && (!lastViseme.key || mouthSays > 0)) return;
     var key = micSpeech() ? micVowel() : faceOcc ? 'a' : visemePreset(lastViseme.key);
-    var weight = micSpeech() || faceOcc ? level : Math.max(lastViseme.w, level);
+    var weight = micSpeech() ? (speechGate(level, mic.reads) ? Math.max(level, 0.3) : 0)
+      : faceOcc ? level : Math.max(lastViseme.w, level);
     for (var k in MOUTH_KEYS) {
       try { proxy.setValue(k, k === key ? weight : 0); } catch (e) {}
     }
@@ -7470,14 +7496,15 @@
     var proxy = vrm && vrm.blendShapeProxy;
     if (!proxy) return;
     var w = 0, key = null;
-    if (mic.state === 'active' && !cfg.preview) {
+    if ((mic.state === 'active' || fakeVoiceFn) && !cfg.preview) {
       // The mouth follows the level, not `fk.env`: the envelope releases over
       // 160 ms for the head's sake, which held the mouth open on its vowel for
       // a quarter of a second after every word.
-      w = clamp(fk.lvl * 1.6, 0, 1);
-      if (w < 0.06) w = 0;
-      key = cfg.micMouth ? micVowel() : fk.vowel;
+      w = speechGate(fk.lvl, fakeVoiceFn ? fk.at : mic.reads)
+        ? clamp(Math.max(fk.lvl * 1.6, 0.4), 0, 1) : 0;
+      key = cfg.micMouth && mic.state === 'active' ? micVowel() : fk.vowel;
     }
+    fk.mw = w; fk.mk = key;
     for (var k in MOUTH_KEYS) {
       try { proxy.setValue(k, k === key ? w : 0); } catch (e) {}
     }
@@ -7672,6 +7699,7 @@
       hold: { x: +fk.hold.x.toFixed(3), y: +fk.hold.y.toFixed(3), z: +fk.hold.z.toFixed(3) },
       centre: fk.ctr ? { x: +fk.ctr.x.toFixed(3), y: +fk.ctr.y.toFixed(3), z: +fk.ctr.z.toFixed(3) } : null,
       level: +fk.lvl.toFixed(3), env: +fk.env.toFixed(3), vowel: fk.vowel,
+      mouth: { key: fk.mk || null, w: +(fk.mw || 0).toFixed(3), reads: mic.reads },
       smile: fk.smile, typing: +fk.typing.toFixed(2), mic: mic.state,
       energy: +fk.energy.toFixed(3), gesture: fk.unit && fk.phrase ? fk.phrase.type : null,
       hands: fk.unit ? 'gesture' : fk.silent.type, recent: fk.recent.slice(),
@@ -10179,9 +10207,19 @@
       var t = now();
       // a few ms of slack, or a 30fps budget would keep missing 60Hz ticks by a
       // hair and land on 20
-      if (t - frameAt < (1000 / fps) - 4) return false;
+      if (t - frameAt < (1000 / fps) - 4) {
+        if (mic.state === 'active') micLevel();
+        return false;
+      }
       frameAt = t;
     }
+    // The microphone is read on the frame that is about to render, so the
+    // mouth shows sound that is a few ms old rather than up to a read old;
+    // and between renders as well, held to 20 a second either way. Read only
+    // from rendered frames, a 20 fps render lands a few ms short of a 50 ms
+    // gate and every other one was skipped: speech was sampled ten times a
+    // second, slower than syllables.
+    if (mic.state === 'active') micLevel(40);
     // only on frames that really render, so the smoothing dt is the interval
     // the bones are actually lerped over
     stepMotionClock();
@@ -13216,6 +13254,7 @@
           driveBlink(vrm, rig);
           fakeFace(vrm);
           fakeTake(vrm);
+          if (vrm.__psxUvBinds) applyUvBinds(vrm);
           return;
         }
         // Directed: the face is the camera's, but the head on `rig` is the
@@ -13235,6 +13274,10 @@
           if (hd) { hd.x = hx; hd.y = hy; hd.z = hz; }
         }
         if (fakeOwned) fakeTake(vrm);
+        // The tick hook picks the atlas cells before this hook writes the
+        // frame's presets, so the mouth on screen was a rendered frame behind
+        // the voice - 50 ms at 20 fps. Picking again here shows this frame's.
+        if (vrm.__psxUvBinds) applyUvBinds(vrm);
       } catch (e) { log('face hook failed', e); }
     },
 

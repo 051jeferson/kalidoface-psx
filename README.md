@@ -201,8 +201,11 @@ Reduce **Microphone sensitivity** if background noise opens the mouth. This is
 an amplitude detector, not a speech or phoneme recognizer. It does not record,
 upload or play back the audio, and calibration/preview bypass the assist.
 
-The added analysis reads one reused 512-sample buffer at most 20 times per
-second, from the existing face loop. No microphone graph or analysis runs while
+The added analysis reads one reused 1024-sample buffer at most 20 times per
+second, from the existing render loop, timed to the frame about to be drawn.
+Speech opens the mouth on each syllable and shuts it in the dips between them,
+relative to how loud the syllable was, so a loud voice does not hold the mouth
+open for a whole sentence. No microphone graph or analysis runs while
 disabled. Disabling, resetting settings or leaving the page releases capture;
 cancelled permission requests also release any stream granted afterward.
 `PSX.mic()` reports state, level, read count and average analysis time in ms.

@@ -63,7 +63,7 @@ amplitude = 0.1;
 for (time = 0; time < 1000; time++) r.micLevel();
 assert.equal(reads, 20, '1000 render calls perform only 20 audio reads per second');
 assert.equal(buffers.size, 1, 'the sample buffer is reused');
-assert.equal([...buffers][0].length, 512);
+assert.equal([...buffers][0].length, 1024);
 assert.ok(r.micLevel() > 0.9);
 track.muted = true;
 assert.equal(r.micLevel(), 0, 'a muted device cannot retain an open mouth');
