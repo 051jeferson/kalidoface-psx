@@ -4166,6 +4166,14 @@
   };
   var fakeScrBtn = null;
   var SCR_EVERY = 0.1;     // seconds between samples
+  // The capture is read as a 32x18 grid, and each cell carries how much it has
+  // been changing (`scr.act`). The light is the colour of what moves - a video
+  // playing in a window - not the average of the whole display: a windowed
+  // video on a still desktop moved that average by a few percent, so only a
+  // full-screen picture ever coloured the character.
+  var SCR_W = 32, SCR_H = 18;
+  var scrPrev = new Float32Array(SCR_W * SCR_H * 3), scrAct = new Float32Array(SCR_W * SCR_H);
+  var scrPrevOk = false;
   var JOLT_GAP = 4;        // seconds between two startles
 
   function syncScreenUi() {
@@ -4182,6 +4190,7 @@
     if (scr.ctx) { try { scr.ctx.close().catch(function () {}); } catch (e) {} }
     if (scr.video) { try { scr.video.srcObject = null; } catch (e) {} }
     scr.stream = scr.video = scr.ctx = scr.an = scr.buf = null;
+    scrPrevOk = false; scrAct.fill(0); scr.live = 0;
     scr.playing = false; scr.audio = false; scr.rms = scr.slow = 0; scr.lumSlow = -1; scr.jolt = 0;
     psxU.scrK.value = 0;
     scr.state = state || 'off';
@@ -4221,7 +4230,7 @@
         scr.video = v;
         if (!scr.cv) {
           scr.cv = document.createElement('canvas');
-          scr.cv.width = 8; scr.cv.height = 6;
+          scr.cv.width = SCR_W; scr.cv.height = SCR_H;
           scr.cx = scr.cv.getContext('2d', { willReadFrequently: true });
         }
         var vt = stream.getVideoTracks()[0];
@@ -4264,10 +4273,30 @@
     var v = scr.video;
     if (v && v.readyState >= 2 && scr.cx) {
       try {
-        scr.cx.drawImage(v, 0, 0, 8, 6);
-        var d = scr.cx.getImageData(0, 0, 8, 6).data, r = 0, g = 0, b = 0, n = d.length / 4;
-        for (var i = 0; i < d.length; i += 4) { r += d[i]; g += d[i + 1]; b += d[i + 2]; }
-        r /= n * 255; g /= n * 255; b /= n * 255;
+        scr.cx.drawImage(v, 0, 0, SCR_W, SCR_H);
+        var d = scr.cx.getImageData(0, 0, SCR_W, SCR_H).data, n = d.length / 4;
+        var ar = 0, ag = 0, ab = 0, mr = 0, mg = 0, mb = 0, mw = 0, live = 0;
+        for (var i = 0, q = 0; q < n; i += 4, q++) {
+          var cr = d[i] / 255, cg = d[i + 1] / 255, cb = d[i + 2] / 255, o = q * 3;
+          ar += cr; ag += cg; ab += cb;
+          if (scrPrevOk) {
+            var ch = Math.abs(cr - scrPrev[o]) + Math.abs(cg - scrPrev[o + 1]) + Math.abs(cb - scrPrev[o + 2]);
+            // a cell that has been changing stays "live" for a second or two
+            scrAct[q] = scrAct[q] * 0.93 + ch;
+          }
+          scrPrev[o] = cr; scrPrev[o + 1] = cg; scrPrev[o + 2] = cb;
+          var wq = scrAct[q] > 0.04 ? scrAct[q] : 0;
+          if (wq) { live++; mr += cr * wq; mg += cg * wq; mb += cb * wq; mw += wq; }
+        }
+        scrPrevOk = true;
+        ar /= n; ag /= n; ab /= n;
+        // what moves, once enough of the screen moves to be a picture and not
+        // a cursor; the still screen's average otherwise
+        var mix = mw > 0 ? clamp((live - 4) / 16, 0, 1) : 0;
+        var r = mix ? ar + (mr / mw - ar) * mix : ar;
+        var g = mix ? ag + (mg / mw - ag) * mix : ag;
+        var b = mix ? ab + (mb / mw - ab) * mix : ab;
+        scr.live = live;
         var k = 0.45, c = scr.col;
         c.r += (r - c.r) * k; c.g += (g - c.g) * k; c.b += (b - c.b) * k;
         var lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
@@ -6374,7 +6403,9 @@
       after: null, lnodAt: -9, pointAt: -9, points: 0, nods: 0, actHold: 0, startles: 0,
       // the torso's own acting, in radians summed over the three spine bones:
       // x pitch (negative leans in), y twist, z side lean; plus a bob
-      body: v3(0, 0, 0), bodyV: v3(0, 0, 0), bodyT: v3(0, 0, 0), bob: 0, bobV: 0
+      body: v3(0, 0, 0), bodyV: v3(0, 0, 0), bodyT: v3(0, 0, 0), bob: 0, bobV: 0,
+      shr: { Right: 0, Left: 0 }, shrV: { Right: 0, Left: 0 }, shrT: { Right: 0, Left: 0 },
+      shrS: { Right: 0, Left: 0 }, shrugs: 0
     };
   }
 
@@ -6505,7 +6536,10 @@
       fakeBeat(lvl);
       fakeAccent(t, lvl);
       // inside a laugh every syllable shakes the shoulders and tips the head
-      if (t < fk.laughUntil) { fk.bobV += rnd(0.6, 1.1); fk.actV.x -= FAKE_DOWN * rnd(0.3, 0.6); }
+      if (t < fk.laughUntil) {
+        fk.bobV += rnd(0.6, 1.1); fk.actV.x -= FAKE_DOWN * rnd(0.3, 0.6);
+        fk.shrV.Right += rnd(1, 2); fk.shrV.Left += rnd(1, 2);
+      }
       // the torso dips into a stressed syllable, a little after the head
       fk.bobV -= rnd(0.25, 0.6) * (0.3 + fk.env) * (0.3 + clamp(num(cfg.fakeStyle), 0, 1));
     } else if (fk.sylOpen && lvl < 0.09) fk.sylOpen = false;
@@ -6582,6 +6616,12 @@
     springZ(fk.body, fk.bodyV, 'y', fk.bodyT.y, ak * 0.3, az + 0.1, dt);
     springZ(fk.body, fk.bodyV, 'z', fk.bodyT.z, ak * 0.3, az + 0.1, dt);
     if (dt) { fk.bobV += (-45 * fk.bob - 7 * fk.bobV) * dt; fk.bob += fk.bobV * dt; }
+    // a shrug rises fast, holds while a laugh lasts and lets go over half a
+    // second; posed on the same clock as the rest of the body
+    for (var sk in fk.shr) {
+      if (dt && t > fk.laughUntil) fk.shrT[sk] *= Math.exp(-dt / 0.5);
+      springZ(fk.shr, fk.shrV, sk, fk.shrT[sk], 150 + 100 * asty, 0.5, dt);
+    }
     if (fk.cued) {
       cueHead(t, dt);
       var sty = clamp(num(cfg.fakeStyle), 0, 1);
@@ -6650,12 +6690,23 @@
     if (fk.cued) {
       var tsty = clamp(num(cfg.fakeStyle), 0, 1);
       var tp = fk.body.x + fk.bob + fk.watchX + fk.head.x * (0.2 + 0.2 * tsty);
-      var tw = fk.head.y * (0.25 + 0.2 * tsty) + fk.act.y * 0.12 + fk.body.y;
-      var tl = (fk.head.z + fk.roll * 0.5) * (0.25 + 0.15 * tsty) + fk.act.z * 0.1 + fk.body.z;
+      var tw = fk.head.y * (0.25 + 0.2 * tsty) + fk.act.y * actTwist() + fk.body.y;
+      var tl = (fk.head.z + fk.roll * 0.5) * (0.25 + 0.15 * tsty) + fk.act.z * actLean() + fk.body.z;
       if (fk.stepNow) {
-        hw.x = (fk.head.x + fk.nod * 0.5 - tp) / g;
-        hw.y = (fk.head.y - tw) / g;
-        hw.z = (fk.head.z + fk.roll + fk.act.z * 0.3 - tl) / g;
+        // Which way the face turns is the person's - it is how they look at
+        // the viewer or away - so the yaw takes the torso's twist all back
+        // and no acting rides on it. Tipping and nodding do not change who
+        // the face is looking at, and they are most of what makes a keyed
+        // facecam read as acted: each phrase's pose tips and pitches the head
+        // on top of the person's angle, more the higher the style.
+        hw.x = (fk.head.x + fk.nod * (0.5 + 0.5 * tsty) + fk.act.x * (0.2 + 0.4 * tsty) - tp) / g;
+        // A turn aside during a phrase is the reference's most common pose, so
+        // up to a third of it reaches the face at full style - and it goes
+        // back with the phrase; the angle the face settles on stays theirs.
+        hw.y = (fk.head.y + fk.act.y * 0.35 * tsty - tw) / g;
+        // a lean carries the head a little way with it, or the shoulders tip
+        // under a head that stays plumb, which reads as a sway
+        hw.z = (fk.head.z + fk.roll + fk.act.z * (0.3 + 0.5 * tsty) - tl * 0.6) / g;
       }
     } else if (fk.stepNow) {
       hw.x = (fk.head.x + fk.nod + fk.act.x - 0.8 * (fk.body.x + fk.bob + fk.watchX)) / g;
@@ -6665,6 +6716,8 @@
     if (fk.stepNow) {
       var psty = clamp(num(cfg.fakeStyle), 0, 1);
       fk.tpC = (fk.body.x + fk.bob + fk.watchX + fk.head.x * (0.2 + 0.2 * psty)) / 3;
+      fk.shrS.Right = clamp(fk.shr.Right, -0.05, 0.45);
+      fk.shrS.Left = clamp(fk.shr.Left, -0.05, 0.45);
     }
     F.head.x = hw.x; F.head.y = hw.y; F.head.z = hw.z;
     fk.wrote.x = F.head.x; fk.wrote.y = F.head.y; fk.wrote.z = F.head.z;
@@ -6702,6 +6755,18 @@
   // follows the head harder the more stylised the mode is set: the body
   // going with every turn is most of what reads as animated rather than
   // tracked.
+  // How much of an acting pose the torso carries. Blind, the head acts and the
+  // torso follows it a little. Directed, the head is the person's and the
+  // pose has nowhere else to go: a live stream measured the torso moving
+  // barely more while talking than in silence, with 12% of each pose on it.
+  // So directed, the chest turns and tips as a block with each phrase.
+  function actTwist() {
+    return fk.cued ? 0.12 + 0.18 * clamp(num(cfg.fakeStyle), 0, 1) : 0.12;
+  }
+  function actLean() {
+    return fk.cued ? 0.15 + 0.2 * clamp(num(cfg.fakeStyle), 0, 1) : 0.1;
+  }
+
   function fakeBody(user, F, P) {
     // The bundle eases the hips' height with a lerp factor of `.5 + dt*4`,
     // which passes 2 once a frame takes more than ~0.4 s - a hidden tab, a
@@ -6724,8 +6789,8 @@
     if (fk.stepNow) {
       // Spine.* are read through `leanGain()` (1 while this drives) on three
       // bones each: z as is, y at a fifth. These are totals, split for that.
-      var twist = fk.head.y * (0.25 + 0.2 * sty) + fk.act.y * 0.12 + fk.body.y;
-      var lean = (fk.head.z + fk.roll * 0.5) * (0.25 + 0.15 * sty) + fk.act.z * 0.1 + fk.body.z;
+      var twist = fk.head.y * (0.25 + 0.2 * sty) + fk.act.y * actTwist() + fk.body.y;
+      var lean = (fk.head.z + fk.roll * 0.5) * (0.25 + 0.15 * sty) + fk.act.z * actLean() + fk.body.z;
       bw.sy = twist / 0.6;
       bw.sz = lean / 3;
       bw.hy = (fk.head.y + fk.act.y + fk.body.y) * (0.1 + 0.1 * sty);
@@ -6781,6 +6846,13 @@
     return 'front';
   }
 
+  // Raise one or both shoulders by `a` radians; the spring carries it there.
+  function shrug(which, a) {
+    if (which !== 'Left') fk.shrT.Right = Math.max(fk.shrT.Right, a);
+    if (which !== 'Right') fk.shrT.Left = Math.max(fk.shrT.Left, a);
+    fk.shrugs++;
+  }
+
   function turnBlink(t, p) {
     if (fk.blinkAt >= 0 || t - fk.blinkStart < 0.8 || Math.random() > p) return;
     fk.blinkAt = fk.blinkStart = t; fk.blinkForced = true;
@@ -6799,6 +6871,7 @@
     fk.bodyT.x = rnd(0.12, 0.22) * amp;
     fk.bodyV.x += 0.8 * amp;
     fk.bobV += rnd(0.8, 1.3) * amp;
+    shrug('both', rnd(0.14, 0.22) * amp);
     fk.blinkAt = -1; turnBlink(t, 1);
     fk.actHold = t + rnd(0.8, 1.5);
     fk.actAt = t; fk.actKind = 'startle'; fk.startles++;
@@ -6852,7 +6925,7 @@
     if (!burst && t - fk.actAt < 0.4) return;
     if (!burst && gap < 0.35 && Math.random() > 0.25 + 0.5 * lvl) return;
     var sty = clamp(num(cfg.fakeStyle), 0, 1);
-    var amp = (0.4 + sty) * (0.6 + Math.min(1, fk.energy * 2 + lvl * 0.5)) * (fk.cued ? 0.7 : 1);
+    var amp = (0.4 + sty) * (0.6 + Math.min(1, fk.energy * 2 + lvl * 0.5)) * (fk.cued ? 0.85 : 1);
     var side = fk.actT.y > 0.01 ? -1 : fk.actT.y < -0.01 ? 1 : (Math.random() < 0.5 ? -1 : 1);
     if (Math.random() < 0.25) side = -side;
     var tip = Math.random() < 0.65 ? side : -side;
@@ -6889,6 +6962,14 @@
     else fk.bodyT.x *= 0.4;
     fk.bodyT.y = fk.actT.y * 0.35;
     fk.bodyT.z = fk.actT.z * 0.25;
+    // the shoulders: up with a laugh, a small two-sided shrug on a chin-up
+    // (a question, a "so?"), and now and then one shoulder into a stressed
+    // word on the side the chest turns to
+    if (kind === 'burst') shrug('both', rnd(0.16, 0.26) * (0.5 + sty));
+    else if (kind === 'up') shrug('both', rnd(0.07, 0.13) * amp);
+    else if (Math.random() < 0.15 + 0.3 * sty && lvl > fk.loud) {
+      shrug(Math.random() < 0.6 ? (side > 0 ? 'Left' : 'Right') : 'both', rnd(0.05, 0.11) * amp);
+    }
     fk.actKind = kind;
     fk.actAt = t;
     fk.accents++;
@@ -6976,6 +7057,11 @@
 
   function releaseFake(user) {
     fakeOwned = false;
+    // the shrug wrote the shoulder bones, which nothing upstream does
+    if (user.model) ['rightShoulder', 'leftShoulder'].forEach(function (n) {
+      var b = boneNode(user.model, n);
+      if (b && b.__psxRest) b.quaternion.copy(restQuat(b));
+    });
     deskSync(user.model);
     if (fk.poseEnable !== null && user.tracking && user.tracking.Pose) {
       user.tracking.Pose.enable = fk.poseEnable;
@@ -7294,6 +7380,22 @@
     if (!lat || !up) return false;
     var fwd = vcross(up, lat);
     var out = right ? lat : vmul(lat, -1);
+    // The shoulder bone, which nothing else writes: put back to rest every
+    // frame and raised by the shrug, before the arm is solved - the IK starts
+    // from wherever it leaves the upper arm, so a hand on the desk stays put.
+    var sb = boneNode(vrm, right ? 'rightShoulder' : 'leftShoulder');
+    if (sb && upper.parent === sb) {
+      sb.quaternion.copy(restQuat(sb));
+      var raise = fk.shrS[side];
+      if (raise) {
+        var s0 = worldPos(sb), s1 = worldPos(upper);
+        var d0 = s0 && s1 && vnorm(vsub(s1, s0));
+        var upP = d0 && vnorm(perpTo(up, d0));
+        if (upP) aimBone(c, sb, upper, vadd(vmul(d0, Math.cos(raise)), vmul(upP, Math.sin(raise))));
+      }
+      var pn = worldPos(upper);
+      if (pn) { if (right) pr = pn; else pl = pn; }
+    }
     var sh = right ? pr : pl;
 
     if (!st.a) {
@@ -7368,6 +7470,18 @@
     var T = vadd(vadd(vmul(out, st.p.x * L), vmul(up, st.p.y * L)), vmul(fwd, st.p.z * L));
     var dir = vnorm(T);
     if (!dir) return false;
+    st.reach = vlen(T) / L;
+    // Past reach the IK stops the hand short along the line to the shoulder,
+    // which lifts it off the desk. Keep its height and give up distance
+    // across instead: a hand on the keys slides toward the body as the chest
+    // turns away, the way a real one drags, rather than floating.
+    if (st.reach > 0.97 && deskReady()) {
+      var wu = v3(0, 1, 0), tv = vdot(T, wu), th = perpTo(T, wu), hl = vlen(th), want = L * 0.97;
+      if (hl > 1e-4 && Math.abs(tv) < want) {
+        T = vadd(vmul(wu, tv), vmul(th, Math.sqrt(want * want - tv * tv) / hl));
+        dir = vnorm(T) || dir;
+      }
+    }
     var d = clamp(vlen(T), Math.abs(st.a - st.b) + 1e-3, L * 0.995);
     var cosA = clamp((st.a * st.a + d * d - st.b * st.b) / (2 * st.a * d), -1, 1);
     var sinA = Math.sqrt(1 - cosA * cosA);
@@ -7439,6 +7553,13 @@
   // shins down to the floor. The hips do not move - a chair seat sits at hip
   // height in the scene the desk was exported from.
   var CHAIR_FWD = 0.1;   // glTF units, before the desk is scaled
+  // The exported wrist marker for the mouse is where the leaning typist's
+  // wrist was, 8.5 cm behind the mouse's back edge: this avatar's palm lay on
+  // the desk behind the mouse with the fingers on its tail, and from upright
+  // the mouse itself is out of reach (0.58 of a 0.555 arm). So the mouse is
+  // brought back under the palm, and the wrist raised by the mouse's height
+  // so the palm rests on top of it. glTF units, measured off desk.gltf.
+  var MOUSE_BACK = 0.055, MOUSE_IN = 0.015, MOUSE_LIFT = 0.012;
   var SEAT_THIGH = { fwd: 1, down: 0.12, out: 0.1 };
   var SEAT_SHIN = { fwd: 0.12, down: 1, out: 0.03 };
 
@@ -7617,6 +7738,11 @@
     // avatar sits upright with the hips under them. The chair comes forward
     // until the backrest is at the back and the seat under the hips.
     if (desk.nodes.psx_cadeira) desk.nodes.psx_cadeira.position.z += CHAIR_FWD;
+    if (desk.nodes.psx_mouse) {
+      desk.nodes.psx_mouse.position.z -= MOUSE_BACK;
+      desk.nodes.psx_mouse.position.x += MOUSE_IN;
+    }
+    if (desk.nodes.psx_mouse_R) desk.nodes.psx_mouse_R.position.y += MOUSE_LIFT;
     var sl = desk.nodes.psx_sh_L, sr = desk.nodes.psx_sh_R;
     var span = sl && sr ? Math.abs(sl.position.x - sr.position.x) : 0;
     var r = vrm.__psxRestSh;
@@ -7686,7 +7812,7 @@
       act: fk.actKind, bursts: fk.bursts, startles: fk.startles, loud: +fk.loud.toFixed(2),
       take: fk.take, watch: +fk.watch.toFixed(2), pant: +fk.pant.toFixed(2), points: fk.points, nods: fk.nods,
       screen: { state: scr.state, audio: scr.audio, playing: scr.playing, jolts: scr.jolts,
-        rms: +scr.rms.toFixed(3), lum: +scr.lum.toFixed(2), light: +psxU.scrK.value.toFixed(2),
+        rms: +scr.rms.toFixed(3), lum: +scr.lum.toFixed(2), light: +psxU.scrK.value.toFixed(2), live: scr.live || 0,
         tint: [+psxU.scr.value.x.toFixed(2), +psxU.scr.value.y.toFixed(2), +psxU.scr.value.z.toFixed(2)] },
       desk: desk.state + (desk.shown ? '/shown' : ''),
       deskAt: desk.root ? (function () {
@@ -7700,6 +7826,27 @@
       centre: fk.ctr ? { x: +fk.ctr.x.toFixed(3), y: +fk.ctr.y.toFixed(3), z: +fk.ctr.z.toFixed(3) } : null,
       level: +fk.lvl.toFixed(3), env: +fk.env.toFixed(3), vowel: fk.vowel,
       mouth: { key: fk.mk || null, w: +(fk.mw || 0).toFixed(3), reads: mic.reads },
+      // how far each wrist target is, in arm lengths: past 1 the arm cannot
+      // get there and the hand stops short of it
+      reach: { Right: +(fk.arms.Right.reach || 0).toFixed(3), Left: +(fk.arms.Left.reach || 0).toFixed(3) },
+      // how far each hand is from where it was sent, in metres: a hand short
+      // of a desk target is a hand floating over the keys or the mouse
+      gap: (function () {
+        var v = desk.vrm || models[0], o = {};
+        ['Right', 'Left'].forEach(function (k) {
+          var h = v && worldPos(boneNode(v, k === 'Right' ? 'rightHand' : 'leftHand')), p = fk.arms[k].pw;
+          o[k] = h && p ? +dist3(h, p).toFixed(3) : null;
+        });
+        return o;
+      })(),
+      silent: fk.silent.type + '/' + fk.silent.side,
+      shrug: +Math.max(fk.shr.Right, fk.shr.Left).toFixed(3), shrugs: fk.shrugs,
+      mouseAt: desk.nodes.psx_mouse_R ? (function () {
+        var m = worldPos(desk.nodes.psx_mouse_R), b = desk.nodes.psx_mouse && worldPos(desk.nodes.psx_mouse);
+        var h = desk.vrm && worldPos(boneNode(desk.vrm, 'rightHand'));
+        var R = function (p) { return p ? [+p.x.toFixed(3), +p.y.toFixed(3), +p.z.toFixed(3)] : null; };
+        return { marker: R(m), mouse: R(b), hand: R(h) };
+      })() : null,
       smile: fk.smile, typing: +fk.typing.toFixed(2), mic: mic.state,
       energy: +fk.energy.toFixed(3), gesture: fk.unit && fk.phrase ? fk.phrase.type : null,
       hands: fk.unit ? 'gesture' : fk.silent.type, recent: fk.recent.slice(),

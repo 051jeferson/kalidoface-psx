@@ -172,6 +172,7 @@ assert.equal(r.cfg.armIK, true, 'a bad tracking packet must not disable the reta
   run(0.1);
   assert.equal(f.psx.fake().startles, before + 1, 'a jolt from the screen is a startle');
   assert.equal(f.psx.fake().take, 'shock', 'the face takes the startle');
+  assert.ok(f.psx.fake().shrug > 0.05, `the shoulders jump with it (${f.psx.fake().shrug})`);
   run(1.5);
   assert.equal(f.psx.fake().take, null, 'and lets go of it');
   // watching: silent while the screen plays leans in
@@ -206,6 +207,38 @@ assert.equal(r.cfg.armIK, true, 'a bad tracking packet must not disable the reta
   }
   assert.ok(opens >= 12, `the mouth opens on each syllable (${opens} in 4 s of ~13)`);
   f.psx.fakeVoice(null);
+}
+
+// The screen light is the colour of what moves: a video in a window on a still
+// desktop lights the character in the video's colours, not the desktop's.
+{
+  const f = runtime({ screenLight: 0.6 });
+  let frame = 0;
+  const W = 32, H = 18;
+  f.scr.state = 'active';
+  f.scr.video = { readyState: 4 };
+  f.scr.cx = { drawImage() {}, getImageData() {
+    const data = new Uint8ClampedArray(W * H * 4);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const o = (y * W + x) * 4;
+      // teal desktop, a 10x6 window in one corner playing red and blue scenes
+      const win = x >= 2 && x < 12 && y >= 2 && y < 8;
+      const red = Math.floor(frame / 3) % 2 === 0;
+      const c = win ? (red ? [230, 40, 30] : [30, 60, 230]) : [0, 128, 128];
+      data[o] = c[0]; data[o + 1] = c[1]; data[o + 2] = c[2]; data[o + 3] = 255;
+    }
+    return { data };
+  } };
+  let t = 0, reds = [], blues = [];
+  for (; frame < 60; frame++) {
+    t += 0.11; f.screenSample(t);
+    const c = f.scr.col;
+    if (frame > 12) (Math.floor(frame / 3) % 2 === 0 ? reds : blues).push(c.r - c.b);
+  }
+  const avg = a => a.reduce((s, v) => s + v, 0) / a.length;
+  assert.ok(f.scr.live >= 20, `the playing window is found (${f.scr.live} live cells)`);
+  assert.ok(avg(reds) - avg(blues) > 0.35,
+    `a windowed video colours the light (red scene ${avg(reds).toFixed(2)} vs blue ${avg(blues).toFixed(2)})`);
 }
 
 const html = fs.readFileSync(new URL('../docs/index.html', import.meta.url), 'utf8');

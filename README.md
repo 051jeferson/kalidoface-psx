@@ -115,14 +115,18 @@ on:
   nearly put and only leans in on a point. A laugh (a run of loud syllables)
   throws the head back and shakes the shoulders. This runs
   with or without the webcam. **Exaggeration** sets how much the body and hands act
-  (the webcam's head angle is always yours). **Motion** poses it on twos or
+  (the webcam's head angle is always yours). With the webcam on, the head is
+  yours, so the acting goes to the body: the chest turns and tips as a block on
+  each phrase and the shoulders come up on a laugh, a jolt or a stressed word,
+  while the hands stay on the keyboard and mouse. **Motion** poses it on twos or
   threes - held for a few frames like hand animation - or smooth; the mouth
   and blinks stay smooth either way. Big turns are wound up - a small move
   the other way first - and blinked through, the way keyed animation hides a
   turn on a face whose eyes are painted on.
   **Capture screen** (opt-in, per session) turns what you are watching into a
   light coming out of the laptop's display - the face and hands facing it take
-  its colour, the rest stays as it was - and a bang or a flash in it makes the avatar
+  its colour, the rest stays as it was; the colour follows whatever is moving on
+  the screen, so a video in a window counts, not only a full-screen one - and a bang or a flash in it makes the avatar
   jump - share the audio in the picker for the sound half. **Screen light**
   sets how strong the light is. Nothing is recorded or sent anywhere.
   With the capture on, the avatar **reacts to what you watch**: silent while

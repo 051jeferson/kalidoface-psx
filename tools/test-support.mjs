@@ -27,7 +27,7 @@ export function runtime(saved = null, overrides = {}) {
     },
     motionSpeed: function () { return speedNow; },
     resetSpeed: function () { speedNow = 0; },
-    startMic, stopMic, micLevel, mic, driveVisemes, changeMicDevice, refreshMicDevices,
+    startMic, stopMic, micLevel, mic, driveVisemes, screenSample, scr, changeMicDevice, refreshMicDevices,
     sampleCalibration, captureStep, advanceCalibration, steps, snapshotSettings,
     micDevices: function () { return micDevices; },
     setOccluded: function (value) { faceOcc = value; },
