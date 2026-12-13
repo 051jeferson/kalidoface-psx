@@ -93,7 +93,7 @@ the upstream sample avatars and some gallery images still use remote URLs.
 
 ### Fake mode
 
-Settings → **Fake mode**. The avatar animates itself: arms, hands and torso are
+Settings → **Acting** (fake mode). The avatar animates itself: arms, hands and torso are
 always generated, never tracked. What the webcam does depends on whether it is
 on:
 
@@ -1072,6 +1072,13 @@ and both rates to the shipped defaults (`0.25x`, 20fps, 20fps) and switches on
 the lite pose model and auto throttle. Those are five controls across two tabs,
 two of which need a reload, and nothing in the panel said which five.
 
+On a Raspberry Pi, Chromium ships with half its GPU acceleration off, which no
+setting in the page can fix. Launch it with:
+
+```
+chromium-browser --enable-gpu-rasterization --enable-zero-copy --ignore-gpu-blocklist
+```
+
 **One avatar.** The fork ships exactly one character —
 `docs/vrm/Jeferson.vrm`, same-origin like everything else — and one default
 background: chroma green, for keying the capture in OBS. Upstream's nine
@@ -1184,23 +1191,31 @@ Anything that does not fit its range or enum falls back to the default, and
 ## Controls
 
 The layer injects its own cards into the app's existing tabs, reusing their markup
-and scoped class names, so they look native. Controls are split by what they do:
+and scoped class names, so they look native.
 
-**Effects tab** — the render look, next to the app's own Pixelate / Outline effects:
+The first time the app opens it asks one question: **automatic acting** (fake
+mode - asks for the microphone) or **webcam tracking** (asks for the webcam).
+The answer is a click, so the permission prompt for the one it needs comes up
+right there. **Show the first-run question again** under Advanced brings it back.
 
-- **PSX Render** — Render scale (0.25x–2x), Vertex snapping, Snap grid, Dither, Colour depth
+**Settings tab** opens on a choice between the two modes, **Acting** and
+**Tracking**, and shows only what the chosen one uses - in acting mode the body,
+arms, gains and wizards are generated or blocked, and in tracking mode the
+acting controls do nothing. Each mode opens on a handful of controls; the rest
+sits under one closed **Advanced** disclosure.
 
-**Settings tab** — per-model calibration, next to the app's own tracking options:
+- **Acting** — *Input*: the microphone (the mouth), the webcam (optional; it directs the head, eyes and expressions), screen capture and screen light. *Acting*: Exaggeration, Scene (at the desk / standing), Motion (on twos, on threes, smooth). *Picture*: PS1 look, Zoom, zoom and shake on reactions
+- **Tracking** — *Input*: microphone, webcam, screen capture and light, Track body. *Calibration*: Calibrate expressions, mouths, blink and motion, and the last check's verdict. *Picture*: PS1 look, Zoom
+- **Language** — English or Portuguese (BR), under the basics in both modes
+- **Advanced** — *Face*: trigger threshold, release margin, minimum hold, mouth gain and hold, preview cell, eyes shut at, the emotion thresholds and live readouts. *Body* (tracking): head / neck and torso gains, steadiness, responsiveness, the arm retarget's reach and anchors, arm sway, idle breathing, driven fingers, calibration cues; (acting) idle breathing. *Voice*: microphone device and sensitivity, and in tracking the mouth control. *Performance*: GPU tracking, auto throttle, run while hidden, the two rates, Low power preset. *Profile*: export, import, reset
 
-- **Language** — English or Portuguese (BR). First thing in the tab, because it is what someone who cannot read the rest of the panel is looking for
-- **Face Expressions** — Trigger threshold, Release margin, Minimum hold, Mouth gain, Preview cell (force one expression for calibration)
-- **Eyes** — Eyes shut at, live eye readout, Calibrate blink
-- **Emotion Detection** — Signal gain, Brow offset, Angry at, Sorrow at, Smile at, Emotion hold, live readout, Calibrate expressions, Mouth hold, Calibrate mouths
-- **Motion Calibration** — Calibration cues, Head / neck gain, Torso lean gain, Calibrate motion, the last check's verdict, and a **Fine tuning** disclosure holding Steadiness, Responsiveness, Reach, Reach up, Right arm, Left arm, Shoulder follow, Forearm twist, Face anchor, Prediction, Dropout hold and Head-tilt isolation
-- **Body tracking** — Track body (the pose detector; face and hands keep running without it), Arm sway from the head, Idle breathing
-- **Performance** — Auto throttle, Run while hidden, Tracking rate, Render rate, Low power preset (the lite pose model is preset-only, no toggle)
-- **PSX Hands** — Driven fingers (`all fingers` / `thumb only` / `none`), under the Body group
-- **Profile** — Export settings, Import settings, Reset PSX settings
+**PS1 look** is one choice - Classic PS1 (the shipped defaults), Heavy retro,
+Sharper - standing in for the five render controls, which stay under **Fine
+tuning** in the **Effects tab** (Render scale, Vertex snapping, Snap grid,
+Dither, Colour depth). A combination none of the looks matches reads as Custom.
+
+The app's own Room tracking and Leg tracking card is hidden: a seated avatar
+at a desk has nothing for either to do.
 
 The camera framing is not a card: the orbit you drag records itself once the drag
 settles, and the next page load puts the camera back where it was. Resetting the

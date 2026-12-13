@@ -249,6 +249,8 @@
     // a punch-in and a shake of the shot on a startle or a laugh - the edit
     // trick reaction videos use; off by default, it moves the whole frame
     fakeCam: false,
+    // the first-run question (acting or tracking) has been answered
+    onboarded: false,
     // Aim the arm at the hand the camera saw instead of replaying Kalidokit's
     // solved angles. Not a panel control - it is the rig, and the one thing
     // that turns it off is a model whose arm it cannot drive, which it works
@@ -5439,6 +5441,7 @@
     for (var i = 0; i < fns.length; i++) {
       try { fns[i](); } catch (e) {}
     }
+    if (!cfg.onboarded) setTimeout(function () { showOnboard(false); }, 400);
   }
 
   function bootGo() {
@@ -8607,7 +8610,11 @@
     { find: '.subButton.pip', card: '.subButton' },
     // Two toggles for one job: hide the preview, and hide the video inside
     // it. One remaining control drives both; this one is the spare.
-    { heading: 'Hide Webcam Video', card: '.list' }
+    { heading: 'Hide Webcam Video', card: '.list' },
+    // Room and leg tracking: a seated avatar at a desk has nothing for either
+    // to do, and the card was the first thing the Settings panel showed.
+    // Hidden, not pinned - whatever a profile had stays as it was.
+    { heading: 'Body Tracking Options', card: '.setting' }
   ];
 
   // App headings we keep but rename. `__psxEn` stays the original so
@@ -8741,6 +8748,33 @@
   // beside it is evaluated and thrown away.
 
   var PT = {
+    'Acting': 'Atuação',
+    'Tracking': 'Rastreamento',
+    'Input': 'Entrada',
+    'Scene': 'Cena',
+    'At the desk': 'Na mesa',
+    'Standing': 'Em pé',
+    'Picture': 'Imagem',
+    'PS1 look': 'Visual PS1',
+    'Classic PS1': 'Clássico (PS1)',
+    'Heavy retro': 'Retrô forte',
+    'Sharper': 'Mais nítido',
+    'Custom': 'Personalizado',
+    'Calibration': 'Calibração',
+    'Advanced': 'Avançado',
+    'Webcam on / off': 'Ligar / desligar webcam',
+    'Webcam on / off (directs the head)': 'Webcam (guia a cabeça)',
+    'Show the first-run question again': 'Mostrar a pergunta inicial de novo',
+    'mode.fake': 'O avatar atua sozinho com a sua voz. A webcam é opcional: ligada, ela guia a cabeça, os olhos e as expressões.',
+    'mode.track': 'A webcam copia seus movimentos: cabeça, rosto, braços e mãos. Calibre uma vez para ficar fiel.',
+    'note.calShort': 'Cada uma leva menos de um minuto e fica salva. Rosto: expressões e sobrancelhas. Bocas: as formas da boca. Piscada: onde o olho fecha. Movimento: alcance dos braços e da cabeça.',
+    'note.fakeFace': 'Com a webcam ligada, expressões, olhos e sorriso vêm dela e estes ajustes valem. As calibrações ficam no modo Rastreamento.',
+    'onboard.title': 'Como animar o seu avatar?',
+    'onboard.fake': 'Atuação automática (recomendado)',
+    'onboard.fakeSub': 'O avatar atua com a sua voz: gestos, digitação, reações. Pede o microfone. A webcam é opcional e guia a cabeça.',
+    'onboard.track': 'Rastreamento pela webcam',
+    'onboard.trackSub': 'O avatar copia os seus movimentos. Pede a webcam.',
+    'onboard.later': 'Dá para trocar a qualquer momento no topo das Configurações.',
     'Fake mode': 'Modo fake',
     'Exaggeration': 'Exagero',
     'Motion': 'Movimento',
@@ -8758,7 +8792,7 @@
     'On the laptop': 'No notebook',
     'Down at the sides': 'Abaixados',
     'Fake mode is on': 'Modo fake ligado',
-    'fake.calBlocked': 'As calibrações precisam do rastreio real. Desligue o modo fake para calibrar.',
+    'fake.calBlocked': 'As calibrações precisam do rastreio real. Mude para o modo Rastreamento para calibrar.',
     'note.fake': 'O avatar se anima sozinho: braços, mãos e tronco são gerados - gestos no ritmo da fala, digitação, mouse, posturas. Com a webcam ligada, ela vira a diretora: sorriso, olhos, sobrancelhas e expressões são os seus (a fala da boca vem sempre do microfone), e a cabeça segue o seu ângulo - olhar para a webcam é olhar para quem assiste - em poses seguradas, sem o tremor do rastreio. O corpo não é rastreado, então fica bem mais leve. Sem webcam, a cabeça também é gerada e a boca segue o microfone; com sons gravados em Calibrar bocas, a textura segue o som. Exagero: o quanto o corpo e as mãos atuam a fala (o ângulo da cabeça é sempre o seu com a webcam). Movimento: animado em dois/três segura cada pose por alguns quadros, como animação feita à mão; boca e piscadas continuam suaves. Capturar tela: a cor do que está na tela ilumina o personagem e um estrondo ou clarão no que você assiste o faz se assustar (marque "compartilhar áudio" no seletor para as reações ao som). Nada é gravado nem enviado.',
     'fake.off': 'Desligado.',
     'fake.on': 'Ligado, com o microfone movendo a boca.',
@@ -9204,8 +9238,18 @@
   };
 
   var EN = {
+    'mode.fake': 'The avatar acts on its own with your voice. The webcam is optional: on, it guides the head, the eyes and the expressions.',
+    'mode.track': 'The webcam copies your movements: head, face, arms and hands. Calibrate once to make it faithful.',
+    'note.calShort': 'Each takes under a minute and is saved. Face: expressions and brows. Mouths: the mouth shapes. Blink: where the eye shuts. Motion: how far the arms and head reach.',
+    'note.fakeFace': 'With the webcam on, expressions, eyes and the smile come from it and these settings apply. Calibrations live in Tracking mode.',
+    'onboard.title': 'How should your avatar move?',
+    'onboard.fake': 'Automatic acting (recommended)',
+    'onboard.fakeSub': 'The avatar acts with your voice: gestures, typing, reactions. Asks for the microphone. The webcam is optional and guides the head.',
+    'onboard.track': 'Webcam tracking',
+    'onboard.trackSub': 'The avatar copies your movements. Asks for the webcam.',
+    'onboard.later': 'You can switch any time at the top of Settings.',
     'note.fake': 'The avatar animates itself: arms, hands and torso are generated - gestures on the rhythm of your speech, typing, the mouse, posture shifts. With the webcam on it becomes the director: smile, eyes, brows and expressions are yours (speech on the mouth always comes from the microphone), and the head follows your angle - looking at the webcam is looking at the viewer - as held poses, with the tracking tremble filtered out. The body is not tracked, so it is much lighter. Without a webcam the head is generated too and the mouth follows the microphone; with sounds recorded in Calibrate mouths, the texture follows the sound. Exaggeration: how much the body and hands act the speech (with the webcam, the head angle is always yours). Motion: keyed on twos/threes holds each pose for a few frames, like hand animation; mouth and blinks stay smooth. Capture screen: the colour of what is on screen lights the character, and a bang or a flash in what you are watching makes it jump (tick "share audio" in the picker for the sound reactions). Nothing is recorded or sent.',
-    'fake.calBlocked': 'Calibrations need real tracking. Switch fake mode off to calibrate.',
+    'fake.calBlocked': 'Calibrations need real tracking. Switch to Tracking mode to calibrate.',
     'fake.off': 'Off.',
     'fake.on': 'On, with the microphone moving the mouth.',
     'fake.noMic': 'On, no microphone: with the webcam the mouth and the gesture rhythm follow your face; without it the mouth stays shut. Enable the microphone below (the browser asks once per session).',
@@ -10695,7 +10739,8 @@
   // map setup, and the Mediapipe model options.
   // The labels are baked into the DOM when a card is built, so switching
   // language means throwing the cards away and building them again.
-  var REBUILDS = { lang: 1 };
+  // the mode decides which controls the Settings panel holds
+  var REBUILDS = { lang: 1, fake: 1 };
 
   var NEEDS_RELOAD = {
     pixelRatio: 1, poseLite: 1
@@ -10973,19 +11018,90 @@
     return c;
   }
 
+  // --- PS1 look: one choice in front of five controls ----------------------
+  //
+  // The five render controls are what make it read as a PS1 and none of them
+  // means anything to someone who has not met the hardware. A named look is
+  // the decision a person is actually making; the five stay underneath for
+  // whoever wants them, and a combination no look matches reads as Custom.
+  var LOOKS = [
+    { id: 'classic', label: 'Classic PS1',
+      v: { pixelRatio: 0.25, vertexSnap: true, snapGrid: 64, dither: true, colorLevels: 32 } },
+    { id: 'heavy', label: 'Heavy retro',
+      v: { pixelRatio: 0.25, vertexSnap: true, snapGrid: 32, dither: true, colorLevels: 16 } },
+    { id: 'sharp', label: 'Sharper',
+      v: { pixelRatio: 0.5, vertexSnap: true, snapGrid: 160, dither: true, colorLevels: 64 } }
+  ];
+
+  function lookNow() {
+    for (var i = 0; i < LOOKS.length; i++) {
+      var ok = true;
+      for (var k in LOOKS[i].v) if (cfg[k] !== LOOKS[i].v[k]) { ok = false; break; }
+      if (ok) return LOOKS[i].id;
+    }
+    return 'custom';
+  }
+
+  function applyLook(id) {
+    var look = null;
+    for (var i = 0; i < LOOKS.length; i++) if (LOOKS[i].id === id) look = LOOKS[i];
+    if (!look) return;
+    for (var k in look.v) cfg[k] = look.v[k];
+    save();
+    // liveChange returns early on a reload-only key, so drive it per key
+    for (k in look.v) liveChange(k);
+    syncControls();
+  }
+
+  // A select that is not one cfg key: a look, a scene. Same app styling as
+  // addSelect; the value is read and written through the two functions.
+  function addPick(parent, label, values, labels, get, set, sc) {
+    var h = el('h4', sc || FX, label);
+    var wrap = el('div', 'select ' + STG);
+    var sel = el('select', STG);
+    sel.setAttribute('aria-label', label);
+    for (var i = 0; i < values.length; i++) {
+      var opt = el('option', STG, labels[i]);
+      opt.value = String(i);
+      opt.style.color = '#fff';
+      opt.style.backgroundColor = '#2b2a35';
+      sel.appendChild(opt);
+    }
+    function paint() {
+      var idx = values.indexOf(get());
+      sel.value = String(idx < 0 ? 0 : idx);
+    }
+    sel.addEventListener('change', function () { set(values[parseInt(sel.value, 10)]); paint(); });
+    paint();
+    wrap.appendChild(sel);
+    wrap.appendChild(el('div', 'select_arrow ' + STG));
+    parent.appendChild(h);
+    parent.appendChild(wrap);
+    controls.push({ key: null, node: sel, sync: paint });
+    return sel;
+  }
+
+  function addLook(parent, sc) {
+    var ids = LOOKS.map(function (l) { return l.id; }).concat('custom');
+    var labels = LOOKS.map(function (l) { return T(l.label); }).concat(T('Custom'));
+    return addPick(parent, T('PS1 look'), ids, labels, lookNow, applyLook, sc);
+  }
+
   // --- Effects tab: how it renders -----------------------------------------
 
   function buildEffects() {
     var frag = document.createDocumentFragment();
 
     var r = card(T('PSX Render'));
-    addRange(r, 'pixelRatio', T('Render scale'), 0.25, 2, 0.25, function (v) { return v + 'x'; });
-    addRule(r);
-    addToggle(r, 'vertexSnap', T('Vertex snapping'));
-    addRange(r, 'snapGrid', T('Snap grid'), 32, 480, 8, function (v) { return v + ''; });
-    addRule(r);
-    addToggle(r, 'dither', T('Dither'));
-    addChoice(r, 'colorLevels', T('Colour depth'), [8, 16, 32, 64],
+    addLook(r, FX);
+    var adv = addDetails(r, T('Fine tuning'), FX);
+    addRange(adv, 'pixelRatio', T('Render scale'), 0.25, 2, 0.25, function (v) { return v + 'x'; });
+    addRule(adv);
+    addToggle(adv, 'vertexSnap', T('Vertex snapping'));
+    addRange(adv, 'snapGrid', T('Snap grid'), 32, 480, 8, function (v) { return v + ''; });
+    addRule(adv);
+    addToggle(adv, 'dither', T('Dither'));
+    addChoice(adv, 'colorLevels', T('Colour depth'), [8, 16, 32, 64],
       [T('3 bit'), T('4 bit'), T('5 bit (PS1)'), T('6 bit')]);
 
     reloadNote(r, T('note.reloadRender'), FX);
@@ -10995,13 +11111,22 @@
     return frag;
   }
 
-  // --- Settings tab: calibrating one model ---------------------------------
+  // --- Settings tab ----------------------------------------------------------
+  //
+  // Two modes, and the panel shows the one in force. Acting (fake mode) and
+  // tracking share almost nothing a person sets: in fake mode the body,
+  // arms, gains, smoothing and every wizard are generated or blocked, and in
+  // tracking mode the acting controls do nothing. Each mode opens on what a
+  // person needs to go live - its inputs, a few choices, the picture - and
+  // everything that is measured, calibrated or only chased when something is
+  // wrong sits under one Advanced disclosure. The app's own Settings cards
+  // (camera choice, hide camera) are a flex column with ours, so `order`
+  // puts the mode and the basics above them and Advanced below.
 
-  // A Win95 group label: navy small caps over an etched rule. The cards under
-  // it keep their own headings - the category says what they belong to, which
-  // nine cards in a flat column never did.
+  // A Win95 group label: navy small caps over an etched rule.
   function cat(label, sc) {
     var d = el('div', sc || STG, '');
+    d.className = (sc || STG) + ' psx-injected';
     d.style.cssText = 'display:flex;align-items:center;gap:8px;width:100%;margin:14px 0 2px';
     var t = el('span', sc || STG, label);
     t.style.cssText = 'font-size:11px;font-weight:700;letter-spacing:.08em;' +
@@ -11013,391 +11138,151 @@
     return d;
   }
 
-  function buildSettings() {
-    var frag = document.createDocumentFragment();
+  function hint(parent, text, top) {
+    var n = el('div', STG, text);
+    n.style.cssText = 'width:100%;opacity:.6;font-size:12px;line-height:1.5;text-align:left;margin:' +
+      (top || 0) + 'px 0 4px';
+    parent.appendChild(n);
+    return n;
+  }
 
-    // First card in the tab. It was the last control of a card headed "PSX
-    // Hands", which is the one place nobody looks for it - and it is the
-    // control most needed by someone who cannot read the rest of the panel.
-    // No card heading: the select carries its own, and two "Language" labels
-    // stacked on each other is worse than none.
-    var lg = card(null, STG);
-    addSelect(lg, 'lang', T('Language'), ['en', 'pt'],
-      [T('English'), T('Portuguese (BR)')], STG);
-    frag.appendChild(lg);
+  function button(parent, label, fn, cls) {
+    var b = el('button', 'trigger ' + (cls ? cls + ' ' : '') + STG, label);
+    b.type = 'button';
+    b.style.marginTop = '8px';
+    b.addEventListener('click', fn);
+    parent.appendChild(b);
+    return b;
+  }
 
-    // No webcam: the avatar animates itself and the microphone is the mouth.
-    var fm = card(T('Fake mode'), STG);
-    var fmNote = el('div', STG, T('note.fake'));
-    fmNote.style.cssText = 'width:100%;opacity:.5;font-size:12px;margin:0 0 4px;text-align:left';
-    fm.appendChild(fmNote);
-    addToggle(fm, 'fake', T('Fake mode'), STG);
-    addSelect(fm, 'fakeArms', T('Arms'), ['laptop', 'down'],
-      [T('On the laptop'), T('Down at the sides')], STG);
-    addToggle(fm, 'fakeDesk', T('3D desk'), STG);
-    addToggle(fm, 'fakeCam', T('Zoom and shake on reactions'), STG);
-    addRange(fm, 'fakeStyle', T('Exaggeration'), 0, 1, 0.05,
-      function (v) { return Math.round(v * 100) + '%'; }, STG);
-    addSelect(fm, 'fakeFps', T('Motion'), [10, 6.67, 0],
-      [T('Keyed on twos (10 fps)'), T('Keyed on threes (7 fps)'), T('Smooth')], STG);
-    fakeNote = el('div', STG, '');
-    fakeNote.style.cssText = 'width:100%;font-size:12px;line-height:1.5;text-align:left;margin-top:8px';
-    fakeNote.setAttribute('role', 'status');
-    fm.appendChild(fakeNote);
-    fakeMicBtn = el('button', 'trigger ' + STG, '');
-    fakeMicBtn.type = 'button';
-    fakeMicBtn.style.marginTop = '12px';
-    fakeMicBtn.addEventListener('click', function () {
-      if (mic.state === 'active' || mic.state === 'requesting') stopMic();
-      else startMic();
+  function setMode(fake) {
+    if (!!cfg.fake === !!fake) return;
+    cfg.fake = !!fake;
+    onChange('fake');
+  }
+
+  // The tray's own camera button - the app's toggle, which owns the stream.
+  function toggleWebcam() {
+    var v = document.querySelector('nav.menu .menu-item.video');
+    if (v) v.click();
+  }
+
+  function modeCard() {
+    var c = card(null, STG);
+    var row = el('div', STG, '');
+    row.style.cssText = 'display:flex;gap:6px;width:100%';
+    [[true, T('Acting')], [false, T('Tracking')]].forEach(function (m) {
+      var on = m[0] === !!cfg.fake;
+      var b = el('button', 'trigger ' + STG, (on ? '◉ ' : '○ ') + m[1]);
+      b.type = 'button';
+      b.setAttribute('aria-pressed', String(on));
+      b.style.cssText = 'flex:1;margin:0;font-weight:' + (on ? '700' : '400');
+      b.addEventListener('click', function () { setMode(m[0]); });
+      row.appendChild(b);
     });
-    fm.appendChild(fakeMicBtn);
-    fakeScrBtn = el('button', 'trigger ' + STG, '');
-    fakeScrBtn.type = 'button';
-    fakeScrBtn.style.marginTop = '8px';
-    fakeScrBtn.addEventListener('click', function () {
+    c.appendChild(row);
+    hint(c, T(cfg.fake ? 'mode.fake' : 'mode.track'), 8);
+    return c;
+  }
+
+  // Microphone and screen: the two inputs that need a click every session.
+  function inputCard() {
+    var c = card(T('Input'), STG);
+    if (cfg.fake) {
+      fakeNote = el('div', STG, '');
+      fakeNote.style.cssText = 'width:100%;font-size:12px;line-height:1.5;text-align:left';
+      fakeNote.setAttribute('role', 'status');
+      c.appendChild(fakeNote);
+      fakeMicBtn = button(c, '', function () {
+        if (mic.state === 'active' || mic.state === 'requesting') stopMic();
+        else startMic();
+      });
+    } else {
+      micNote = el('div', STG, '');
+      micNote.style.cssText = 'width:100%;font-size:12px;line-height:1.5;text-align:left';
+      micNote.setAttribute('role', 'status');
+      c.appendChild(micNote);
+      micButton = button(c, '', function () {
+        if (mic.state === 'active' || mic.state === 'requesting') stopMic();
+        else startMic();
+      });
+      micButton.setAttribute('data-psx-mic', '');
+    }
+    button(c, T(cfg.fake ? 'Webcam on / off (directs the head)' : 'Webcam on / off'), toggleWebcam);
+    fakeScrBtn = button(c, '', function () {
       if (scr.state === 'active' || scr.state === 'requesting') stopScreen();
       else startScreen();
     });
-    fm.appendChild(fakeScrBtn);
     syncScreenUi();
-    addRange(fm, 'screenLight', T('Screen light'), 0, 1, 0.05,
+    addRange(c, 'screenLight', T('Screen light'), 0, 1, 0.05,
       function (v) { return Math.round(v * 100) + '%'; }, STG);
-    frag.appendChild(fm);
+    if (!cfg.fake) addToggle(c, 'bodyTrack', T('Track body'), STG);
+    return c;
+  }
 
-    frag.appendChild(cat(T('Face'), STG));
-    var x = card(T('Face Expressions'), STG);
-    addRange(x, 'threshold', T('Trigger threshold'), 0, 1, 0.01, function (v) { return v.toFixed(2); }, STG);
-    addRange(x, 'hysteresis', T('Release margin'), 0, 0.5, 0.01, function (v) { return v.toFixed(2); }, STG);
-    addRange(x, 'holdMs', T('Minimum hold'), 0, 400, 10, function (v) { return v + ' ms'; }, STG);
-    addRule(x);
-    addRange(x, 'mouthGain', T('Mouth gain'), 0.25, 3, 0.05, function (v) { return v.toFixed(2) + 'x'; }, STG);
-    addRule(x);
-    var keys = expressionKeys();
-    if (keys.length) {
-      addSelect(x, 'preview', T('Preview cell'), [''].concat(keys), [T('live tracking')].concat(keys), STG);
-    } else {
-      var hint = el('div', STG, T('Load a VRM to calibrate individual cells.'));
-      hint.style.cssText = 'width:100%;opacity:.5;font-size:12px;text-align:left';
-      x.appendChild(hint);
-    }
-    frag.appendChild(x);
+  function actingCard() {
+    var c = card(T('Acting'), STG);
+    addRange(c, 'fakeStyle', T('Exaggeration'), 0, 1, 0.05,
+      function (v) { return Math.round(v * 100) + '%'; }, STG);
+    addPick(c, T('Scene'), ['desk', 'stand'], [T('At the desk'), T('Standing')],
+      function () { return cfg.fakeDesk ? 'desk' : 'stand'; },
+      function (v) {
+        cfg.fakeDesk = v === 'desk';
+        cfg.fakeArms = v === 'desk' ? 'laptop' : 'down';
+        save();
+        liveChange('fakeDesk');
+        liveChange('fakeArms');
+      }, STG);
+    addSelect(c, 'fakeFps', T('Motion'), [10, 6.67, 0],
+      [T('Keyed on twos (10 fps)'), T('Keyed on threes (7 fps)'), T('Smooth')], STG);
+    return c;
+  }
 
-    // --- eyes ----------------------------------------------------------
-    var ey = card(T('Eyes'), STG);
-    var eyNote = el('div', STG, T('note.eyes'));
-    eyNote.style.cssText = 'width:100%;opacity:.5;font-size:12px;margin:0 0 4px;text-align:left';
-    ey.appendChild(eyNote);
-    addRange(ey, 'eyeShutAt', T('Eyes shut at'), 0.05, 0.95, 0.005,
-      function (v) { return v.toFixed(3); }, STG);
-
-    // Its own copy of the live numbers. The main readout is in the Emotion card
-    // below, and setting the line by eye means watching the raw reading while
-    // dragging it - which cannot be done with the number off screen.
-    eyeReadoutEl = el('div', STG, T('waiting for a tracked face...'));
-    eyeReadoutEl.style.cssText = 'width:100%;font-size:12px;opacity:.75;text-align:left;' +
-      'margin-top:6px;font-variant-numeric:tabular-nums;font-feature-settings:"tnum"';
-    ey.appendChild(eyeReadoutEl);
-
-    calBlinkEl = el('div', STG, '');
-    calBlinkEl.style.cssText = 'width:100%;font-size:12px;opacity:.85;text-align:left;' +
-      'white-space:pre-line;margin-top:10px;line-height:1.5';
-    ey.appendChild(calBlinkEl);
-
-    calBlinkBtn = el('button', 'trigger ' + STG, T('Calibrate blink'));
-    calBlinkBtn.style.marginTop = '12px';
-    calBlinkBtn.addEventListener('click', function () {
-      if (!calRun) startBlinkCalibration();
-      else if (calRun.kind === 'blink') captureStep();
+  function calRow(parent, kind) {
+    var st = el('div', STG, '');
+    st.style.cssText = 'width:100%;font-size:12px;opacity:.85;text-align:left;' +
+      'white-space:pre-line;margin-top:6px;line-height:1.5';
+    parent.appendChild(st);
+    var start = kind === 'face' ? startCalibration : kind === 'mouth' ? startMouthCalibration
+      : kind === 'blink' ? startBlinkCalibration : startMotionCalibration;
+    var go = button(parent, '', function () {
+      if (!calRun) start();
+      else if (calRun.kind === kind) captureStep();
     });
-    ey.appendChild(calBlinkBtn);
-
-    calBlinkCancelBtn = el('button', 'trigger reset ' + STG, T('Cancel calibration'));
-    calBlinkCancelBtn.style.marginTop = '8px';
-    calBlinkCancelBtn.style.display = 'none';
-    calBlinkCancelBtn.addEventListener('click', function () {
+    var cancel = button(parent, T('Cancel calibration'), function () {
       stopCalibration(T('Calibration cancelled.'), T('Cancelled.'));
-    });
-    ey.appendChild(calBlinkCancelBtn);
-    frag.appendChild(ey);
+    }, 'reset');
+    cancel.style.display = 'none';
+    return [st, go, cancel];
+  }
 
-    // --- emotions ------------------------------------------------------
-    var em = card(T('Emotion Detection'), STG);
-    var emNote = el('div', STG, T('note.emotions'));
-    emNote.style.cssText = 'width:100%;opacity:.5;font-size:12px;margin:0 0 4px;text-align:left';
-    em.appendChild(emNote);
-    addRange(em, 'browGain', T('Signal gain'), 0.25, 4, 0.05, function (v) { return v.toFixed(2) + 'x'; }, STG);
-    addRange(em, 'browBias', T('Brow offset'), -1, 1, 0.01, function (v) { return (v > 0 ? '+' : '') + v.toFixed(2); }, STG);
-    addRange(em, 'angryAt', T('Angry at'), 0, 0.95, 0.01, function (v) { return v.toFixed(2); }, STG);
-    addRange(em, 'sorrowAt', T('Sorrow at'), 0, 0.95, 0.01, function (v) { return v.toFixed(2); }, STG);
-    addRange(em, 'smileAt', T('Smile at'), 0, 0.95, 0.01, function (v) { return v.toFixed(2); }, STG);
-    addRange(em, 'emotionHold', T('Emotion hold'), 0, 400, 10, function (v) { return v + ' ms'; }, STG);
-    addRule(em);
-
-    readoutEl = el('div', STG, T('waiting for a tracked face...'));
-    readoutEl.style.cssText = 'width:100%;font-size:12px;opacity:.75;text-align:left;' +
-      'font-variant-numeric:tabular-nums;font-feature-settings:"tnum"';
-    em.appendChild(readoutEl);
-
-    calEl = el('div', STG, '');
-    calEl.style.cssText = 'width:100%;font-size:12px;opacity:.85;text-align:left;' +
-      'white-space:pre-line;margin-top:10px;line-height:1.5';
-    em.appendChild(calEl);
-
-    calBtn = el('button', 'trigger ' + STG, T('Calibrate expressions'));
-    calBtn.style.marginTop = '12px';
-    calBtn.addEventListener('click', function () {
-      if (!calRun) startCalibration();
-      else if (calRun.kind === 'face') captureStep();
-    });
-    em.appendChild(calBtn);
-
-    calCancelBtn = el('button', 'trigger reset ' + STG, T('Cancel calibration'));
-    calCancelBtn.style.marginTop = '8px';
-    calCancelBtn.style.display = 'none';
-    calCancelBtn.addEventListener('click', function () {
-      stopCalibration(T('Calibration cancelled.'), T('Cancelled.'));
-    });
-    em.appendChild(calCancelBtn);
-
-    addRule(em);
-    var mouthNote = el('div', STG, T('note.mouth'));
-    mouthNote.style.cssText = 'width:100%;opacity:.5;font-size:12px;margin:0 0 4px;text-align:left';
-    em.appendChild(mouthNote);
-    var micCalNote = el('div', STG, T('note.mic.calibration'));
-    micCalNote.style.cssText = 'width:100%;font-size:12px;line-height:1.5;margin:8px 0;text-align:left';
-    em.appendChild(micCalNote);
-    addRange(em, 'mouthStick', T('Mouth hold'), 0, 1, 0.05, function (v) { return v.toFixed(2); }, STG);
-
-    calMouthEl = el('div', STG, '');
-    calMouthEl.style.cssText = 'width:100%;font-size:12px;opacity:.85;text-align:left;' +
-      'white-space:pre-line;margin-top:10px;line-height:1.5';
-    em.appendChild(calMouthEl);
-
-    calMouthBtn = el('button', 'trigger ' + STG, T('Calibrate mouths'));
-    calMouthBtn.style.marginTop = '12px';
-    calMouthBtn.addEventListener('click', function () {
-      if (!calRun) startMouthCalibration();
-      else if (calRun.kind === 'mouth') captureStep();
-    });
-    em.appendChild(calMouthBtn);
-
-    calMouthCancelBtn = el('button', 'trigger reset ' + STG, T('Cancel calibration'));
-    calMouthCancelBtn.style.marginTop = '8px';
-    calMouthCancelBtn.style.display = 'none';
-    calMouthCancelBtn.addEventListener('click', function () {
-      stopCalibration(T('Calibration cancelled.'), T('Cancelled.'));
-    });
-    em.appendChild(calMouthCancelBtn);
-    syncCalUi();
-    frag.appendChild(em);
-
-    // --- motion --------------------------------------------------------
-    frag.appendChild(cat(T('Body'), STG));
-    var mo = card(T('Motion Calibration'), STG);
-    var moNote = el('div', STG, T('note.motion'));
-    moNote.style.cssText = 'width:100%;opacity:.5;font-size:12px;margin:0 0 4px;text-align:left';
-    mo.appendChild(moNote);
-    addToggle(mo, 'calCues', T('Calibration cues'), STG);
-
-    // Shown only on a machine that has no voice at all. `say()` on an empty
-    // voice list is silence and no error, and the beeps still work - so
-    // without this the cues look half-broken with nothing to explain it.
-    voiceNoteEl = el('div', STG, T('note.novoice'));
-    voiceNoteEl.style.cssText = 'width:100%;opacity:.55;font-size:12px;margin:2px 0 4px;' +
-      'text-align:left;line-height:1.5';
-    mo.appendChild(voiceNoteEl);
-    syncVoiceNote();
-
-    addRule(mo);
-    addRange(mo, 'headGain', T('Head / neck gain'), 0, 1.5, 0.05, function (v) { return v.toFixed(2) + 'x'; }, STG);
-    // The torso pitch rides on the head signal through this gain, and the
-    // wizard scales it with headGain - on a calibration that measured a small
-    // arc, both scale up together and a nod takes the whole upper body with
-    // it. This slider is the manual way back down; the wizard overwrites it.
-    addRange(mo, 'bodyGain', T('Torso gain'), 0, 0.2, 0.005, function (v) { return v.toFixed(3) + 'x'; }, STG);
-    addRange(mo, 'torsoDead', T('Torso follows head past'), 0, 45, 1, function (v) { return Math.round(v) + '°'; }, STG);
-    addRange(mo, 'leanGain', T('Torso lean gain'), 0, 1, 0.02, function (v) { return v.toFixed(2) + 'x'; }, STG);
-
-    // Everything below is measured by the wizard or left alone. Eleven sliders
-    // in one column read as eleven things to set before the feature works,
-    // which is the opposite of what the wizard is for - so the card opens on
-    // the two gains and a Calibrate button, and the rest is a disclosure for
-    // the session where something specific is being chased.
-    var adv = addDetails(mo, T('Fine tuning'), STG);
-
-    var fxNote = el('div', STG, T('note.adaptive'));
-    fxNote.style.cssText = 'width:100%;opacity:.5;font-size:12px;margin:0 0 4px;text-align:left';
-    adv.appendChild(fxNote);
-    addRange(adv, 'minCutoff', T('Steadiness'), 0.2, 5, 0.05, function (v) { return v.toFixed(2) + 'Hz'; }, STG);
-    addRange(adv, 'beta', T('Responsiveness'), 0, 3, 0.05, function (v) { return v.toFixed(2); }, STG);
-
-    addRule(adv);
-    var ikNote = el('div', STG, T('note.armIK'));
-    ikNote.style.cssText = 'width:100%;opacity:.5;font-size:12px;margin:0 0 4px;text-align:left';
-    adv.appendChild(ikNote);
-    addRange(adv, 'armReach', T('Reach'), 0.5, 2, 0.05, function (v) { return v.toFixed(2) + 'x'; }, STG);
-    addRange(adv, 'reachUp', T('Reach up'), 0.5, 2, 0.05, function (v) { return v.toFixed(2) + 'x'; }, STG);
-    addRange(adv, 'reachR', T('Right arm'), 0.5, 2, 0.05, function (v) { return v.toFixed(2) + 'x'; }, STG);
-    addRange(adv, 'reachL', T('Left arm'), 0.5, 2, 0.05, function (v) { return v.toFixed(2) + 'x'; }, STG);
-    addRange(adv, 'shoulder', T('Shoulder follow'), 0, 0.6, 0.05, function (v) { return v.toFixed(2); }, STG);
-    addRange(adv, 'twist', T('Forearm twist'), 0, 1, 0.05, function (v) { return v.toFixed(2); }, STG);
-    addRange(adv, 'headAnchor', T('Face anchor'), 0, 1, 0.05, function (v) { return v.toFixed(2); }, STG);
-    addRange(adv, 'predict', T('Prediction'), 0, 1, 0.05, function (v) { return v.toFixed(2); }, STG);
-    addRange(adv, 'armHold', T('Dropout hold'), 0, 1000, 25, function (v) { return v.toFixed(0) + 'ms'; }, STG);
-    addRange(adv, 'leanHead', T('Head-tilt isolation'), 0, 1, 0.05, function (v) { return v.toFixed(2); }, STG);
-
-    calMotionEl = el('div', STG, '');
-    calMotionEl.style.cssText = 'width:100%;font-size:12px;opacity:.85;text-align:left;' +
-      'white-space:pre-line;margin-top:10px;line-height:1.5';
-    mo.appendChild(calMotionEl);
-
-    calMotionBtn = el('button', 'trigger ' + STG, T('Calibrate motion'));
-    calMotionBtn.style.marginTop = '12px';
-    calMotionBtn.addEventListener('click', function () {
-      if (!calRun) startMotionCalibration();
-      else if (calRun.kind === 'motion') captureStep();
-    });
-    mo.appendChild(calMotionBtn);
-
-    calMotionCancelBtn = el('button', 'trigger reset ' + STG, T('Cancel calibration'));
-    calMotionCancelBtn.style.marginTop = '8px';
-    calMotionCancelBtn.style.display = 'none';
-    calMotionCancelBtn.addEventListener('click', function () {
-      stopCalibration(T('Calibration cancelled.'), T('Cancelled.'));
-    });
-    mo.appendChild(calMotionCancelBtn);
-    // The last run's verdict, still on the card after a reload. Written by
-    // finishMotion; a plain text node, never touched by the wizard's paints.
+  function calibrationCard() {
+    var c = card(T('Calibration'), STG);
+    hint(c, T('note.calShort'));
+    var r = calRow(c, 'face'); calEl = r[0]; calBtn = r[1]; calCancelBtn = r[2];
+    r = calRow(c, 'mouth'); calMouthEl = r[0]; calMouthBtn = r[1]; calMouthCancelBtn = r[2];
+    r = calRow(c, 'blink'); calBlinkEl = r[0]; calBlinkBtn = r[1]; calBlinkCancelBtn = r[2];
+    r = calRow(c, 'motion'); calMotionEl = r[0]; calMotionBtn = r[1]; calMotionCancelBtn = r[2];
     var lastCheckEl = el('div', STG, '');
     lastCheckEl.id = 'psx-last-check';
     lastCheckEl.style.cssText = 'width:100%;opacity:.5;font-size:12px;margin-top:8px;text-align:left';
-    mo.appendChild(lastCheckEl);
+    c.appendChild(lastCheckEl);
     paintLastCheck();
     syncCalUi();
-    frag.appendChild(mo);
+    return c;
+  }
 
-    // Body tracking is the fork's own switch on the expensive half of the
-    // inference: off, the pose detector never fires inside the send - face
-    // and hands keep running, and the arms fall to the sway.
-    var bod = card(T('Body tracking'), STG);
-    var bodNote = el('div', STG, T('note.bodyTrack'));
-    bodNote.style.cssText = 'width:100%;opacity:.5;font-size:12px;margin:0 0 4px;text-align:left';
-    bod.appendChild(bodNote);
-    addToggle(bod, 'bodyTrack', T('Track body'), STG);
-    addToggle(bod, 'armSway', T('Arm sway from the head'), STG);
-    addToggle(bod, 'breathe', T('Idle breathing'), STG);
-    frag.appendChild(bod);
-
-    var hnd = card(T('PSX Hands'), STG);
-    addSelect(hnd, 'fingers', T('Driven fingers'), ['all', 'thumb', 'none'],
-      [T('all fingers'), T('thumb only'), T('none')], STG);
-    frag.appendChild(hnd);
-
-    frag.appendChild(cat(T('Voice'), STG));
-    var audio = card(T('Microphone assist'), STG);
-    micSelect = addSelect(audio, 'micDevice', T('Microphone'), micDeviceValues,
-      micDeviceValues.map(function () { return ''; }), STG);
-    paintMicDevices();
-    refreshMicDevices();
-    micModeSel = addSelect(audio, 'micMode', T('Mouth control'), ['assist', 'speech'],
-      [T('Camera with microphone assist'), T('Speech from microphone')], STG);
-    micModeNote = el('div', STG, '');
-    micModeNote.style.cssText = 'width:100%;font-size:12px;line-height:1.5;text-align:left;margin-bottom:12px';
-    audio.appendChild(micModeNote);
-    micNote = el('div', STG, '');
-    micNote.style.cssText = 'width:100%;font-size:12px;line-height:1.5;text-align:left';
-    micNote.setAttribute('role', 'status');
-    audio.appendChild(micNote);
-    micButton = el('button', 'trigger ' + STG, '');
-    micButton.type = 'button';
-    micButton.setAttribute('data-psx-mic', '');
-    micButton.style.marginTop = '12px';
-    micButton.addEventListener('click', function () {
-      if (mic.state === 'active' || mic.state === 'requesting') stopMic();
-      else startMic();
-    });
-    audio.appendChild(micButton);
-    addRange(audio, 'micSensitivity', T('Microphone sensitivity'), 0.5, 4, 0.1,
-      function (v) { return v.toFixed(1) + 'x'; }, STG);
-    syncMicUi();
-    frag.appendChild(audio);
-
-    frag.appendChild(cat(T('Performance'), STG));
-    // --- performance ---------------------------------------------------
-    var pf = card(T('Performance'), STG);
-    var pfNote = el('div', STG, T('note.perf'));
-    pfNote.style.cssText = 'width:100%;opacity:.5;font-size:12px;margin:0 0 4px;text-align:left';
-    pf.appendChild(pfNote);
-    // the pipeline the camera models run on - the one lever here that moves
-    // work off the CPU entirely, so it goes ahead of the rate caps
-    addToggle(pf, 'gpu', T('GPU tracking'), STG);
-    addToggle(pf, 'perfAuto', T('Auto throttle'), STG);
-    addToggle(pf, 'keepAwake', T('Run while hidden'), STG);
-    addRule(pf);
-    addRange(pf, 'trackFps', T('Tracking rate'), 0, 60, 1, fpsLabel, STG);
-    addRange(pf, 'renderFps', T('Render rate'), 0, 60, 1, fpsLabel, STG);
-    // no lite-pose toggle: the retarget lives on landmark accuracy, so the
-    // lite model stays a low-power-preset decision, not a slider beside it
-
-    // The settings that make this run on a Raspberry Pi are five controls in
-    // two different tabs, two of which need a reload, and knowing which five is
-    // not something the panel says anywhere. One button.
-    var lowNote = el('div', STG, T('note.lowpower'));
-    lowNote.style.cssText = 'width:100%;opacity:.5;font-size:12px;margin:12px 0 4px;text-align:left';
-    pf.appendChild(lowNote);
-    var low = el('button', 'trigger ' + STG, T('Low power preset'));
-    low.style.marginTop = '4px';
-    low.addEventListener('click', function () { applyLowPower(); });
-    pf.appendChild(low);
-
-    // A Raspberry Pi's Chromium ships with GPU rasterisation and compositing
-    // off, which no slider here can fix. The flag line is copyable because it
-    // is a launcher argument, not a setting the page can flip.
-    var flagNote = el('div', STG, T('note.piflags'));
-    flagNote.style.cssText = 'width:100%;opacity:.5;font-size:12px;margin:12px 0 4px;text-align:left';
-    pf.appendChild(flagNote);
-    var flagLine = el('div', STG, 'chromium-browser --enable-gpu-rasterization ' +
-      '--enable-zero-copy --ignore-gpu-blocklist');
-    flagLine.style.cssText = 'width:100%;font-family:monospace;font-size:11px;text-align:left;' +
-      'background:rgba(0,0,0,.25);padding:6px 8px;user-select:all;word-break:break-word';
-    pf.appendChild(flagLine);
-    var flagBtn = el('button', 'trigger ' + STG, T('Copy flags'));
-    flagBtn.style.marginTop = '4px';
-    flagBtn.addEventListener('click', function () {
-      var t = flagLine.textContent;
-      var done = function () {
-        flagBtn.textContent = T('Copied');
-        setTimeout(function () { flagBtn.textContent = T('Copy flags'); }, 1500);
-      };
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(t).then(done, function () {});
-      } else {
-        var r = document.createRange();
-        r.selectNodeContents(flagLine);
-        var s = getSelection();
-        s.removeAllRanges();
-        s.addRange(r);
-        done();
-      }
-    });
-    pf.appendChild(flagBtn);
-
-    reloadNote(pf, T('note.reloadPerf'), STG);
-    frag.appendChild(pf);
-
-    frag.appendChild(cat(T('Capture'), STG));
-    // The tray zoom button opens this card. The slider rides the ordinary
-    // control plumbing: liveChange('zoom') re-applies the shot while it
-    // drags, and the change event saves.
-    var cap = card(T('Capture'), STG);
-    cap.id = 'psx-capture-card';
-    addRange(cap, 'zoom', T('Zoom'), 50, 300, 1,
+  // The tray zoom button opens this card, so it keeps its id.
+  function pictureCard() {
+    var c = card(T('Picture'), STG);
+    c.id = 'psx-capture-card';
+    addLook(c, STG);
+    addRange(c, 'zoom', T('Zoom'), 50, 300, 1,
       function (v) { return Math.round(v) + '%'; }, STG);
     var zrow = el('div', STG, '');
     zrow.style.cssText = 'display:flex;gap:8px;width:100%;margin-top:12px';
     var zstep = function (d) {
-      var zb = el('button', 'trigger ' + STG, d > 0 ? '+' : '\u2212');
+      var zb = el('button', 'trigger ' + STG, d > 0 ? '+' : '−');
       zb.type = 'button';
       zb.setAttribute('aria-label', T(d > 0 ? 'Zoom in' : 'Zoom out'));
       zb.style.cssText = 'flex:0 0 44px;padding:6px 0';
@@ -11419,15 +11304,118 @@
     zrow.appendChild(zstep(-10));
     zrow.appendChild(zstep(10));
     zrow.appendChild(zreset);
-    cap.appendChild(zrow);
-    frag.appendChild(cap);
+    c.appendChild(zrow);
+    if (cfg.fake) addToggle(c, 'fakeCam', T('Zoom and shake on reactions'), STG);
+    return c;
+  }
 
-    frag.appendChild(cat(T('Profile'), STG));
-    var io = card(T('Profile'), STG);
-    var exp = el('button', 'trigger ' + STG, T('Export settings'));
-    exp.addEventListener('click', function () { exportSettings(); });
-    io.appendChild(exp);
+  // Everything measured, calibrated, or only reached for when something is
+  // wrong. One disclosure, grouped, closed by default.
+  function advancedCard() {
+    var c = card(null, STG);
+    var adv = addDetails(c, T('Advanced'), STG);
 
+    adv.appendChild(cat(T('Face'), STG));
+    if (cfg.fake) hint(adv, T('note.fakeFace'));
+    addRange(adv, 'threshold', T('Trigger threshold'), 0, 1, 0.01, function (v) { return v.toFixed(2); }, STG);
+    addRange(adv, 'hysteresis', T('Release margin'), 0, 0.5, 0.01, function (v) { return v.toFixed(2); }, STG);
+    addRange(adv, 'holdMs', T('Minimum hold'), 0, 400, 10, function (v) { return v + ' ms'; }, STG);
+    addRange(adv, 'mouthGain', T('Mouth gain'), 0.25, 3, 0.05, function (v) { return v.toFixed(2) + 'x'; }, STG);
+    addRange(adv, 'mouthStick', T('Mouth hold'), 0, 1, 0.05, function (v) { return v.toFixed(2); }, STG);
+    var keys = expressionKeys();
+    if (keys.length) {
+      addSelect(adv, 'preview', T('Preview cell'), [''].concat(keys), [T('live tracking')].concat(keys), STG);
+    }
+    addRule(adv);
+    hint(adv, T('note.eyes'));
+    addRange(adv, 'eyeShutAt', T('Eyes shut at'), 0.05, 0.95, 0.005,
+      function (v) { return v.toFixed(3); }, STG);
+    eyeReadoutEl = el('div', STG, T('waiting for a tracked face...'));
+    eyeReadoutEl.style.cssText = 'width:100%;font-size:12px;opacity:.75;text-align:left;' +
+      'margin-top:6px;font-variant-numeric:tabular-nums;font-feature-settings:"tnum"';
+    adv.appendChild(eyeReadoutEl);
+    addRule(adv);
+    hint(adv, T('note.emotions'));
+    addRange(adv, 'browGain', T('Signal gain'), 0.25, 4, 0.05, function (v) { return v.toFixed(2) + 'x'; }, STG);
+    addRange(adv, 'browBias', T('Brow offset'), -1, 1, 0.01, function (v) { return (v > 0 ? '+' : '') + v.toFixed(2); }, STG);
+    addRange(adv, 'angryAt', T('Angry at'), 0, 0.95, 0.01, function (v) { return v.toFixed(2); }, STG);
+    addRange(adv, 'sorrowAt', T('Sorrow at'), 0, 0.95, 0.01, function (v) { return v.toFixed(2); }, STG);
+    addRange(adv, 'smileAt', T('Smile at'), 0, 0.95, 0.01, function (v) { return v.toFixed(2); }, STG);
+    addRange(adv, 'emotionHold', T('Emotion hold'), 0, 400, 10, function (v) { return v + ' ms'; }, STG);
+    readoutEl = el('div', STG, T('waiting for a tracked face...'));
+    readoutEl.style.cssText = 'width:100%;font-size:12px;opacity:.75;text-align:left;' +
+      'font-variant-numeric:tabular-nums;font-feature-settings:"tnum"';
+    adv.appendChild(readoutEl);
+
+    adv.appendChild(cat(T('Body'), STG));
+    if (cfg.fake) {
+      hint(adv, T('note.fake'));
+      addToggle(adv, 'breathe', T('Idle breathing'), STG);
+    } else {
+      hint(adv, T('note.motion'));
+      addRange(adv, 'headGain', T('Head / neck gain'), 0, 1.5, 0.05, function (v) { return v.toFixed(2) + 'x'; }, STG);
+      addRange(adv, 'bodyGain', T('Torso gain'), 0, 0.2, 0.005, function (v) { return v.toFixed(3) + 'x'; }, STG);
+      addRange(adv, 'torsoDead', T('Torso follows head past'), 0, 45, 1, function (v) { return Math.round(v) + '°'; }, STG);
+      addRange(adv, 'leanGain', T('Torso lean gain'), 0, 1, 0.02, function (v) { return v.toFixed(2) + 'x'; }, STG);
+      addRule(adv);
+      hint(adv, T('note.adaptive'));
+      addRange(adv, 'minCutoff', T('Steadiness'), 0.2, 5, 0.05, function (v) { return v.toFixed(2) + 'Hz'; }, STG);
+      addRange(adv, 'beta', T('Responsiveness'), 0, 3, 0.05, function (v) { return v.toFixed(2); }, STG);
+      addRule(adv);
+      hint(adv, T('note.armIK'));
+      addRange(adv, 'armReach', T('Reach'), 0.5, 2, 0.05, function (v) { return v.toFixed(2) + 'x'; }, STG);
+      addRange(adv, 'reachUp', T('Reach up'), 0.5, 2, 0.05, function (v) { return v.toFixed(2) + 'x'; }, STG);
+      addRange(adv, 'reachR', T('Right arm'), 0.5, 2, 0.05, function (v) { return v.toFixed(2) + 'x'; }, STG);
+      addRange(adv, 'reachL', T('Left arm'), 0.5, 2, 0.05, function (v) { return v.toFixed(2) + 'x'; }, STG);
+      addRange(adv, 'shoulder', T('Shoulder follow'), 0, 0.6, 0.05, function (v) { return v.toFixed(2); }, STG);
+      addRange(adv, 'twist', T('Forearm twist'), 0, 1, 0.05, function (v) { return v.toFixed(2); }, STG);
+      addRange(adv, 'headAnchor', T('Face anchor'), 0, 1, 0.05, function (v) { return v.toFixed(2); }, STG);
+      addRange(adv, 'predict', T('Prediction'), 0, 1, 0.05, function (v) { return v.toFixed(2); }, STG);
+      addRange(adv, 'armHold', T('Dropout hold'), 0, 1000, 25, function (v) { return v.toFixed(0) + 'ms'; }, STG);
+      addRange(adv, 'leanHead', T('Head-tilt isolation'), 0, 1, 0.05, function (v) { return v.toFixed(2); }, STG);
+      addRule(adv);
+      hint(adv, T('note.bodyTrack'));
+      addToggle(adv, 'armSway', T('Arm sway from the head'), STG);
+      addToggle(adv, 'breathe', T('Idle breathing'), STG);
+      addSelect(adv, 'fingers', T('Driven fingers'), ['all', 'thumb', 'none'],
+        [T('all fingers'), T('thumb only'), T('none')], STG);
+      addToggle(adv, 'calCues', T('Calibration cues'), STG);
+      voiceNoteEl = el('div', STG, T('note.novoice'));
+      voiceNoteEl.style.cssText = 'width:100%;opacity:.55;font-size:12px;margin:2px 0 4px;' +
+        'text-align:left;line-height:1.5';
+      adv.appendChild(voiceNoteEl);
+      syncVoiceNote();
+    }
+
+    adv.appendChild(cat(T('Voice'), STG));
+    micSelect = addSelect(adv, 'micDevice', T('Microphone'), micDeviceValues,
+      micDeviceValues.map(function () { return ''; }), STG);
+    paintMicDevices();
+    refreshMicDevices();
+    if (!cfg.fake) {
+      micModeSel = addSelect(adv, 'micMode', T('Mouth control'), ['assist', 'speech'],
+        [T('Camera with microphone assist'), T('Speech from microphone')], STG);
+      micModeNote = el('div', STG, '');
+      micModeNote.style.cssText = 'width:100%;font-size:12px;line-height:1.5;text-align:left;margin-bottom:12px';
+      adv.appendChild(micModeNote);
+      hint(adv, T('note.mic.calibration'));
+    }
+    addRange(adv, 'micSensitivity', T('Microphone sensitivity'), 0.5, 4, 0.1,
+      function (v) { return v.toFixed(1) + 'x'; }, STG);
+
+    adv.appendChild(cat(T('Performance'), STG));
+    hint(adv, T('note.perf'));
+    addToggle(adv, 'gpu', T('GPU tracking'), STG);
+    addToggle(adv, 'perfAuto', T('Auto throttle'), STG);
+    addToggle(adv, 'keepAwake', T('Run while hidden'), STG);
+    addRange(adv, 'trackFps', T('Tracking rate'), 0, 60, 1, fpsLabel, STG);
+    addRange(adv, 'renderFps', T('Render rate'), 0, 60, 1, fpsLabel, STG);
+    hint(adv, T('note.lowpower'), 12);
+    button(adv, T('Low power preset'), function () { applyLowPower(); });
+    reloadNote(adv, T('note.reloadPerf'), STG);
+
+    adv.appendChild(cat(T('Profile'), STG));
+    button(adv, T('Export settings'), function () { exportSettings(); });
     var file = el('input', STG);
     file.type = 'file';
     file.accept = 'application/json,.json';
@@ -11437,27 +11425,98 @@
       file.value = '';
       importSettingsFile(f);
     });
-    io.appendChild(file);
-
-    var imp = el('button', 'trigger ' + STG, T('Import settings'));
-    imp.style.marginTop = '8px';
-    imp.addEventListener('click', function () { file.click(); });
-    io.appendChild(imp);
-
+    adv.appendChild(file);
+    button(adv, T('Import settings'), function () { file.click(); });
     importNoteEl = el('div', STG, '');
     importNoteEl.style.cssText = 'width:100%;font-size:12px;opacity:.85;text-align:left;' +
       'white-space:pre-line;margin-top:10px;line-height:1.5';
-    io.appendChild(importNoteEl);
+    adv.appendChild(importNoteEl);
+    button(adv, T('Reset PSX settings'), function () { resetSettings(); }, 'reset');
+    button(adv, T('Show the first-run question again'), function () { showOnboard(true); });
+    return c;
+  }
 
-    var rst = el('button', 'trigger reset ' + STG, T('Reset PSX settings'));
-    rst.style.marginTop = '8px';
-    rst.addEventListener('click', function () { resetSettings(); });
-    io.appendChild(rst);
+  function buildSettings() {
+    var frag = document.createDocumentFragment();
+    var top = [modeCard(), inputCard()];
+    if (cfg.fake) top.push(actingCard());
+    else top.push(calibrationCard());
+    top.push(pictureCard());
+    var lg = card(null, STG);
+    addSelect(lg, 'lang', T('Language'), ['en', 'pt'],
+      [T('English'), T('Portuguese (BR)')], STG);
+    top.push(lg);
+    top.forEach(function (n) { n.style.order = '-1'; frag.appendChild(n); });
+    var adv = advancedCard();
+    adv.style.order = '1';
     // .last only exists in the Effects scope, so carry FX along for the margin
-    io.classList.add('last', FX);
-    frag.appendChild(io);
-
+    adv.classList.add('last', FX);
+    frag.appendChild(adv);
+    syncMicUi();
     return frag;
+  }
+
+  // --- first run ---------------------------------------------------------
+  //
+  // One question instead of a panel to read: how the avatar is driven. Both
+  // answers are a click, which is what the microphone prompt (acting) and the
+  // app's own camera toggle (tracking) need to start right there.
+  function showOnboard(force) {
+    if (typeof document.createElement !== 'function') return;
+    if ((cfg.onboarded && !force) || document.getElementById('psx-onboard')) return;
+    var body = document.body;
+    if (!body) return;
+    var wrap = el('div', '', '');
+    wrap.id = 'psx-onboard';
+    wrap.style.cssText = 'position:fixed;inset:0;z-index:50;display:flex;align-items:center;' +
+      'justify-content:center;background:rgba(0,0,0,.35);font-family:"W95FA",sans-serif';
+    var win = el('div', '', '');
+    win.setAttribute('role', 'dialog');
+    win.setAttribute('aria-modal', 'true');
+    win.setAttribute('aria-labelledby', 'psx-onboard-title');
+    win.style.cssText = 'background:#c0c0c0;color:#000;width:min(420px,92vw);padding:3px;' +
+      'box-shadow:inset -1px -1px #0a0a0a,inset 1px 1px #fff,inset -2px -2px #808080,inset 2px 2px #dfdfdf';
+    var bar = el('div', '', T('onboard.title'));
+    bar.id = 'psx-onboard-title';
+    bar.style.cssText = 'background:#000080;color:#fff;font-weight:700;padding:3px 6px;font-size:13px';
+    win.appendChild(bar);
+    var inner = el('div', '', '');
+    inner.style.cssText = 'padding:12px;display:flex;flex-direction:column;gap:10px;font-size:13px';
+    function done() {
+      cfg.onboarded = true;
+      save();
+      if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
+    }
+    function choice(title, sub, fn) {
+      var b = el('button', '', '');
+      b.type = 'button';
+      b.style.cssText = 'text-align:left;background:#c0c0c0;border:0;padding:10px 12px;cursor:pointer;' +
+        'font:inherit;color:#000;box-shadow:inset -1px -1px #0a0a0a,inset 1px 1px #fff,' +
+        'inset -2px -2px #808080,inset 2px 2px #dfdfdf';
+      var t = el('div', '', title);
+      t.style.cssText = 'font-weight:700;margin-bottom:4px';
+      b.appendChild(t);
+      b.appendChild(el('div', '', sub));
+      b.addEventListener('click', function () { done(); fn(); });
+      inner.appendChild(b);
+      return b;
+    }
+    var first = choice(T('onboard.fake'), T('onboard.fakeSub'), function () {
+      if (!cfg.fake) { cfg.fake = true; onChange('fake'); }
+      else if (mic.state !== 'active' && mic.state !== 'requesting') startMic();
+    });
+    choice(T('onboard.track'), T('onboard.trackSub'), function () {
+      if (cfg.fake) { cfg.fake = false; onChange('fake'); }
+      toggleWebcam();
+    });
+    var later = el('div', '', T('onboard.later'));
+    later.style.cssText = 'opacity:.7;font-size:12px';
+    inner.appendChild(later);
+    win.appendChild(inner);
+    wrap.appendChild(win);
+    wrap.addEventListener('keydown', function (e) { if (e.key === 'Escape') done(); });
+    body.appendChild(wrap);
+    try { first.focus(); } catch (e) {}
   }
 
   // The primary button doubles as the step advance, so the whole flow works
@@ -12505,6 +12564,7 @@
     micSelect = micModeNote = micModeSel = null;
     calBtn = calMotionBtn = calMouthBtn = calBlinkBtn = null;
     calCancelBtn = calMotionCancelBtn = calMouthCancelBtn = calBlinkCancelBtn = null;
+    fakeNote = fakeMicBtn = fakeScrBtn = null;
     bgCard = null;
     frontCard = null;
     lastInject = 0;
