@@ -381,8 +381,6 @@
 
   var STOCK_HEAD_GAIN = 1;
   var STOCK_BODY_GAIN = 0.05;
-  // stock shares one constant between the torso's pitch and its lean
-  var STOCK_LEAN_GAIN = 0.05;
 
   var MOUTH_KEYS = { a: 1, i: 1, u: 1, e: 1, o: 1 };
   // The shipped avatar renders the mouth as photo cells on an atlas: its u and
@@ -1102,15 +1100,6 @@
     };
 
     mat.needsUpdate = true;
-  }
-
-  // Walk the live models rather than keeping a list, which would keep disposed
-  // materials alive for as long as the page.
-  function refreshShaders() {
-    syncShaderUniforms();
-    for (var i = 0; i < models.length; i++) {
-      eachMaterial(models[i], function (m) { if (m.__psxShader) m.needsUpdate = true; });
-    }
   }
 
   // -------------------------------- texture-based (_MainTex_ST) expressions
@@ -8789,8 +8778,6 @@
     '3D desk': 'Mesa 3D',
     'Zoom and shake on reactions': 'Zoom e tremida nas reações',
     'Arms': 'Braços',
-    'On the laptop': 'No notebook',
-    'Down at the sides': 'Abaixados',
     'Fake mode is on': 'Modo fake ligado',
     'fake.calBlocked': 'As calibrações precisam do rastreio real. Mude para o modo Rastreamento para calibrar.',
     'note.fake': 'O avatar se anima sozinho: braços, mãos e tronco são gerados - gestos no ritmo da fala, digitação, mouse, posturas. Com a webcam ligada, ela vira a diretora: sorriso, olhos, sobrancelhas e expressões são os seus (a fala da boca vem sempre do microfone), e a cabeça segue o seu ângulo - olhar para a webcam é olhar para quem assiste - em poses seguradas, sem o tremor do rastreio. O corpo não é rastreado, então fica bem mais leve. Sem webcam, a cabeça também é gerada e a boca segue o microfone; com sons gravados em Calibrar bocas, a textura segue o som. Exagero: o quanto o corpo e as mãos atuam a fala (o ângulo da cabeça é sempre o seu com a webcam). Movimento: animado em dois/três segura cada pose por alguns quadros, como animação feita à mão; boca e piscadas continuam suaves. Capturar tela: a cor do que está na tela ilumina o personagem e um estrondo ou clarão no que você assiste o faz se assustar (marque "compartilhar áudio" no seletor para as reações ao som). Nada é gravado nem enviado.',
@@ -8836,17 +8823,14 @@
     'Reload to apply': 'Recarregar para aplicar',
 
     // --- expressions ---
-    'Face Expressions': 'Expressões faciais',
     'Trigger threshold': 'Limiar de disparo',
     'Release margin': 'Margem de liberação',
     'Minimum hold': 'Tempo mínimo',
     'Mouth gain': 'Ganho da boca',
     'Preview cell': 'Pré-visualizar célula',
     'live tracking': 'rastreio ao vivo',
-    'Load a VRM to calibrate individual cells.': 'Carregue um VRM para calibrar células individuais.',
 
     // --- emotions ---
-    'Emotion Detection': 'Detecção de emoções',
     'Signal gain': 'Ganho do sinal',
     'Brow offset': 'Deslocamento da sobrancelha',
     'Eyes': 'Olhos',
@@ -8923,8 +8907,6 @@
     'Tilt your chin down and hold': 'Incline o queixo para baixo e segure',
     'Barely any head movement was tracked. Is face tracking running?':
       'Quase nenhum movimento de cabeça foi detectado. O rastreio facial está ligado?',
-    'No face was tracked during': 'Nenhum rosto foi detectado durante',
-    'Start face tracking and try again.': 'Ligue o rastreio facial e tente de novo.',
     'Calibrated': 'Calibrado',
     'These barely moved:': 'Estes quase não se mexeram:',
     'Redo that step with a bigger expression if it does not trigger.':
@@ -8953,73 +8935,10 @@
     'Close your eyes': 'Feche os olhos',
     'Still facing the camera, and hold them shut':
       'Ainda de frente para a câmera, e segure fechados',
-    'Turn a little left, relax your face':
-      'Vire um pouco à esquerda, relaxe o rosto',
-    'About half a turn - the angle you use glancing at a second screen':
-      'Uns metade da virada - o ângulo de olhar para um segundo monitor',
-    'Turn ~40° left, relax your face':
-      'Vire uns 40° à esquerda, relaxe o rosto',
-    'Still turned left - furrow your brows':
-      'Ainda virado à esquerda - franza as sobrancelhas',
-    'Still turned left - raise them':
-      'Ainda virado à esquerda - levante elas',
-    'Same angle. Do not turn back toward the camera':
-      'O mesmo ângulo. Não volte a cabeça para a câmera',
-    'Same angle, as high as you can':
-      'O mesmo ângulo, o mais alto que conseguir',
-    'Turn a little right, relax your face':
-      'Vire um pouco à direita, relaxe o rosto',
-    'About half a turn, the other way':
-      'Uns metade da virada, para o outro lado',
-    'Turn ~40° right, relax your face':
-      'Vire uns 40° à direita, relaxe o rosto',
-    'Still turned right - furrow your brows':
-      'Ainda virado à direita - franza as sobrancelhas',
-    'Still turned right - raise them':
-      'Ainda virado à direita - levante elas',
-    'Tilt your head back a little, relax your face':
-      'Incline a cabeça um pouco para trás, relaxe o rosto',
-    'About half of the full tilt': 'Uns metade da inclinação inteira',
-    'Look up, relax your face': 'Olhe para cima, relaxe o rosto',
-    'Still looking up - furrow your brows':
-      'Ainda olhando para cima - franza as sobrancelhas',
-    'Still looking up - raise them': 'Ainda olhando para cima - levante elas',
-    'Chin still up': 'Queixo ainda levantado',
-    'Chin still up, as high as you can':
-      'Queixo ainda levantado, o mais alto que conseguir',
-    'Dip your chin a little, relax your face':
-      'Abaixe um pouco o queixo, relaxe o rosto',
-    'About half of the full dip, eyes open':
-      'Uns metade do abaixamento inteiro, olhos abertos',
-    'Look down, relax your face': 'Olhe para baixo, relaxe o rosto',
-    'Still looking down - furrow your brows':
-      'Ainda olhando para baixo - franza as sobrancelhas',
-    'Still looking down - raise them': 'Ainda olhando para baixo - levante elas',
-    'Chin still down': 'Queixo ainda abaixado',
-    'Chin still down, as high as you can':
-      'Queixo ainda abaixado, o mais alto que conseguir',
-    'Head turned, looking past the camera, brows relaxed':
-      'Cabeça virada, olhando além da câmera, sobrancelhas relaxadas',
-    'Hold that left turn, close your eyes':
-      'Mantenha a virada à esquerda, feche os olhos',
-    'Same angle, eyes shut': 'O mesmo ângulo, olhos fechados',
-    'Turn ~40° right, eyes open': 'Vire uns 40° à direita, olhos abertos',
-    'Head turned the other way, brows relaxed':
-      'Cabeça virada para o outro lado, sobrancelhas relaxadas',
-    'Hold that right turn, close your eyes':
-      'Mantenha a virada à direita, feche os olhos',
-    'Look up, eyes open': 'Olhe para cima, olhos abertos',
-    'Tilt your head back, brows relaxed, do not squint':
-      'Incline a cabeça para trás, sobrancelhas relaxadas, sem apertar os olhos',
-    'Look down, eyes open': 'Olhe para baixo, olhos abertos',
-    'Chin down, eyes open, brows relaxed':
-      'Queixo para baixo, olhos abertos, sobrancelhas relaxadas',
-    'get ready': 'prepare-se',
     'hold': 'segure',
     'Calibration cancelled.': 'Calibração cancelada.',
 
     // --- motion ---
-    'Motion Calibration': 'Calibragem de movimento',
     'Head / neck gain': 'Ganho de cabeça / pescoço',
     'Torso gain': 'Ganho do torso',
     'Torso follows head past': 'Tronco acompanha a cabeça a partir de',
@@ -9111,11 +9030,9 @@
     'Run while hidden': 'Rodar em segundo plano',
     'Tracking rate': 'Taxa de rastreio',
     'Render rate': 'Taxa de render',
-    'Iris / lip refinement': 'Refino de iris / labios',
     'uncapped': 'sem limite',
 
     // --- hands / diagnostics ---
-    'PSX Hands': 'Mãos PSX',
     'Driven fingers': 'Dedos animados',
     'all fingers': 'todos os dedos',
     'thumb only': 'só o polegar',
@@ -9177,7 +9094,6 @@
     'Idle breathing': 'Respiração em repouso',
     'note.bodyTrack': 'Desligado, o corpo para de ser rastreado - a inferência cai pela metade e as mãos continuam, então os dedos seguem vivos. Os braços ficam em repouso ou seguem o balanço pela cabeça. Ligado, o corpo volta; quando o Desempenho automático corta taxa, o envio do corpo cai primeiro e o rosto segue no ritmo.',
     'note.piflags': 'Raspberry Pi: o Chromium vem com metade da aceleração de GPU desligada. Abrir com estas flags (ou gravá-las em /etc/chromium-browser/customisations/00-rpi-vars.sh) liga rasterização e composição por hardware - confira depois em chrome://gpu.',
-    'Copy flags': 'Copiar flags',
     'Copied': 'Copiado',
     'note.mouth': 'O avatar desenha a boca em três fotos de um atlas - u e o são a mesma foto, e e a quase não diferem. Em vez de decidir entre cinco vogais que renderizam igual, isto grava o que o teu rosto marca enquanto você fala cada boca em voz alta (aberta, redonda, esticada), e escolhe a gravação mais próxima do frame atual - silêncio incluído, que é o que libera a célula da boca para o sorriso. Calibrações antigas de cinco vogais continuam valendo. Segurar a boca é o quanto outra boca precisa estar mais perto para a célula trocar.',
     'note.adaptive': 'Um amortecimento fixo tem que escolher: o suficiente para assentar uma pose parada vira borracha num movimento rápido, e o suficiente para o movimento rápido deixa o tremor. Isto filtra forte quando você está parado e quase nada quando você se mexe. Firmeza é o quanto uma pose parada é filtrada - o passo de ficar parado na calibragem mede isso na sua própria câmera. Resposta é a rapidez com que ele solta quando você se mexe.',
@@ -9205,7 +9121,6 @@
     'Effects': 'Efeitos',
     'Hide Controls': 'Ocultar controles',
     'Show Controls': 'Mostrar controles',
-    'FACE / EYE': 'ROSTO / OLHOS',
     'FULL BODY': 'CORPO INTEIRO',
 
     // --- the app's own hardcoded labels ---
@@ -9233,7 +9148,7 @@
     'Reset Character Tracking': 'Reiniciar rastreio do personagem',
     'For eyetracking, use both face and full body tracking.':
       'Para rastreio ocular, use rastreio facial e de corpo inteiro juntos.',
-    'Allow webcam access to see câmera list.':
+    'Allow webcam access to see camera list.':
       'Permita o acesso à webcam para ver a lista de cameras.'
   };
 
